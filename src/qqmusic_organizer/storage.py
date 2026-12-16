@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,8 +16,17 @@ from .models import OrganizationPlan, RunRecord, SongRecord
 
 
 def default_data_dir() -> Path:
-    root = os.environ.get("LOCALAPPDATA")
-    return Path(root) / "QQMusicOrganizer" if root else Path.home() / ".qqmusic-organizer"
+    override = os.environ.get("QQMUSIC_ORGANIZER_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+    if os.name == "nt":
+        root = os.environ.get("LOCALAPPDATA")
+        return Path(root) / "QQMusicOrganizer" if root else Path.home() / ".qqmusic-organizer"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "QQMusicOrganizer"
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data).expanduser() if xdg_data else Path.home() / ".local" / "share"
+    return base / "qqmusic-organizer"
 
 
 class Storage:
@@ -30,6 +40,11 @@ class Storage:
         self.metadata = self.root / "metadata"
         for directory in (self.exports, self.plans, self.runs, self.operations, self.smart_playlists, self.metadata):
             directory.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            try:
+                os.chmod(self.root, 0o700)
+            except OSError:
+                pass
 
     @staticmethod
     def _write_json(path: Path, data: Any) -> None:

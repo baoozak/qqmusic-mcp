@@ -2,7 +2,7 @@
 
 一个在本机运行的 QQ 音乐个人音乐库 MCP Server。**它不是"点唱机"，而是你的音乐库管理员**：与市面上清一色"搜索 + 播放链接"的 QQ 音乐 MCP 不同，**本项目是目前同类中首个支持账号级写入的 QQ 音乐 MCP**：AI 可以读取、分析并直接管理你的歌单——创建歌单、批量加歌、移歌、按规则生成歌单，以及完整地整理"我的喜欢"。
 
-> 仅支持 Windows 10/11。QQ 音乐没有提供这套功能的官方开放 API，本项目使用网站当前的非官方接口，可能随上游改版而失效。
+> 支持 **Windows 10/11、macOS、Linux**。QQ 音乐没有提供这套功能的官方开放 API，本项目使用网站当前的非官方接口，可能随上游改版而失效。
 
 ## 为什么与众不同
 
@@ -60,7 +60,7 @@ QQ 音乐没有官方 API，写接口随时可能被改版或风控。所以在�
 | 规则歌单 / 合并 / 拆分                      | ❌              | ✅                             |
 | 写入安全（探针 / 只读保护 / 回滚）          | ❌              | ✅                             |
 | 本地备份与审计                              | ❌              | ✅                             |
-| 登录方式                                    | 手动粘贴 Cookie | ✅ 浏览器扫码 + DPAPI 加密保存 |
+| 登录方式                                    | 手动粘贴 Cookie | ✅ 浏览器扫码 + 系统级加密保存（DPAPI / Keychain / Secret Service） |
 
 播放链接与下载是搜索播放类 MCP 的主场，**本项目刻意不做**：它既不是管理歌单的必要环节，也是版权、风控和接口变动最不稳定的部分。把播放交给专业的播放器，把管理做到极致。
 
@@ -87,7 +87,16 @@ QQ 音乐没有官方 API，写接口随时可能被改版或风控。所以在�
 - 自动创建或精确复用唯一同名歌单，分批写入并逐批回读验证。
 - 记录每次运行和通用操作，支持整理计划的有限回滚。
 
-## 34 个 MCP 工具
+## 38 个 MCP 工具
+
+### 云端 / 无头登录与会话管理（适配 Grok Bot / ChatGPT Dots / Meta Muse 云电脑）
+
+| 工具 | 说明 |
+| :--- | :--- |
+| `qqmusic_login_qr_start` | 纯 HTTP 启动 QQ（`ptlogin2`）/微信扫码登录（无需 Chromium，原生走代理），保存并内联返回二维码图片 |
+| `qqmusic_login_qr_status` | 等待/轮询扫码结果，成功后自动校验、加密保存并热加载到当前 MCP（无需重启） |
+| `qqmusic_login_with_cookie` | 通过 Cookie 验证并加密保存登录态（不回显、不进日志），适用于无浏览器环境 |
+| `qqmusic_logout` | 退出登录，取消待扫码会话并清除本地加密会话缓存 |
 
 ### 通用歌单操作（账号级写入）
 
@@ -285,13 +294,38 @@ AI 会调用 `qqmusic_preview_smart_playlist_sync` 保存规则并返回
 
 ## 环境要求
 
-- Windows 10 或 Windows 11
-- 已安装 Chrome 或 Edge
-- 支持 MCP 的 AI 客户端
+- **Windows 10/11**、**macOS** 或 **Linux**
+- 已安装 Chrome、Edge、Chromium 或 Brave（也可通过环境变量 `QQMUSIC_BROWSER_PATH` 指定浏览器，或在无桌面 Linux 上使用 `qqmusic-mcp login --manual-cookie`）
+- 支持 MCP 的 AI 客户端（Codex、Claude Desktop、Cursor、VS Code、Meta Muse、Grok Bot 等）
 
 自动安装脚本会准备 `uv` 和隔离的 Python 环境，不要求预先安装 Python 或 Node.js。
 
 ## 安装
+
+### 方式 1：安装到智能体云电脑（ChatGPT Dots / Grok Bot，已实测跑通）
+
+对于拥有独立云电脑的 **ChatGPT Dots** 和 **Grok Bot**，不需要你手动敲命令——**直接把本仓库地址发给智能体即可让它自动安装并通过纯 HTTP 扫码登录**：
+
+```text
+请你在你的云电脑里安装这个 QQ 音乐 MCP 仓库：https://github.com/baoozak/qqmusic-mcp
+1. 执行 uv tool install --force "git+https://github.com/baoozak/qqmusic-mcp.git" 并接入 qqmusic-plugin/ 中的 MCP 配置与技能。
+2. 调用 qqmusic_login_qr_start(method="qq")（或 "wechat"）获取官方登录二维码图片发给我扫码（纯 HTTP，无需 Chromium，自动走代理）。
+3. 我扫码后调用 qqmusic_login_qr_status 完成校验并热加载，再帮我做一次只读音乐库体检。
+```
+
+> **关于 Meta Muse**：受 Muse 自身云环境限制，目前无法直接在 Muse 云电脑中运行，请按下方**本地安装**方式部署到自己的电脑（macOS / Linux / Windows），再通过 Muse Code 本地 `stdio` 或本地 `serve` + HTTPS 隧道连接。详见 [`qqmusic-plugin/README.md`](qqmusic-plugin/README.md)。
+
+### 方式 2：本地安装（macOS / Linux / Windows）
+
+#### macOS / Linux
+
+推荐在终端运行自动安装脚本（或在本地克隆目录中运行 `bash install.sh --local`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/baoozak/qqmusic-mcp/main/install.sh | bash
+```
+
+#### Windows（PowerShell）
 
 推荐在 PowerShell 中运行自动安装脚本：
 
@@ -304,8 +338,8 @@ irm https://github.com/baoozak/qqmusic-mcp/releases/latest/download/install.ps1 
 1. 检查并安装 [uv](https://docs.astral.sh/uv/)。
 2. 下载最新 GitHub Release 的 wheel，并用随 Release 发布的 SHA-256 校验。
 3. 安装 `qqmusic-mcp`，将命令目录加入当前用户的 `PATH`。
-4. 让你选择 Codex、Claude Desktop、Cursor 或 VS Code。
-5. 打开 QQ 音乐登录窗口，将登录态用 Windows DPAPI 加密保存。
+4. 让你选择 Codex、Claude Desktop、Cursor、VS Code、Muse 或 Grok。
+5. 打开 QQ 音乐登录窗口，将登录态使用系统级加密机制保存（Windows DPAPI / macOS Keychain / Linux Secret Service，无桌面环境自动回退到 `0o600` AES-256-GCM 加密文件）。
 6. 自动注册 Codex；Claude Desktop、Cursor 和 VS Code 会输出待合并的标准配置。
 7. 运行安装检查。
 
@@ -403,17 +437,21 @@ qqmusic-mcp setup --client vscode
 
 如果客户端找不到 `qqmusic-mcp`，运行 `Get-Command qqmusic-mcp`，然后把配置中的 `command` 换成输出的完整路径。
 
-## 首次登录
+## 首次登录与云电脑登录
 
-自动安装脚本和 `qqmusic-mcp setup` 会在注册 MCP 客户端之前打开隔离的 Chrome 窗口；Chrome 不可用时尝试 Edge。使用 QQ 或微信登录 QQ 音乐即可，检测到登录态并完成服务端验证后窗口自动关闭。这样登录不会占用 MCP 的启动握手时间。
+- **桌面端（Windows / macOS / Linux）**：运行 `qqmusic-mcp login` 会打开隔离的浏览器窗口扫码登录。
+- **云电脑 / 无头 Linux（Grok Bot、ChatGPT Dots、Meta Muse、SSH）**：`qqmusic-mcp stdio` 在未登录时也能直接启动，**不再因缺少 GUI 浏览器而崩溃**。你可以：
+  1. **对话内纯 HTTP 扫码（推荐，无需 Chromium）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")`，全程走 `httpx` 普通 HTTP 请求（自动遵循 `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`），直接把官方二维码发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动换取 Cookie 并热加载。
+  2. **终端无头扫码**：`qqmusic-mcp login --qr --method qq`（保存二维码图片到指定路径并等待扫码）。
+  3. **环境变量 / 管道免浏览器登录**：设置 `QQMUSIC_COOKIE`（或 `QQMUSIC_COOKIE_FILE`），或运行 `printf '%s' "$COOKIE" | qqmusic-mcp login --cookie-stdin` / `qqmusic-mcp login --manual-cookie`。
 
-登录 Cookie 不会以明文写入磁盘、日志或 MCP 响应。它通过 Windows DPAPI 加密保存到：
+登录 Cookie 不会以明文写入磁盘、日志或 MCP 响应，各平台加密方式如下：
 
-```text
-%LOCALAPPDATA%\QQMusicOrganizer\session.dpapi
-```
+- **Windows**：Windows DPAPI 加密保存至 `%LOCALAPPDATA%\QQMusicOrganizer\session.dpapi`
+- **macOS**：写入系统 **macOS Keychain**（经 `security -i` 标准输入写入，不经过命令行参数），本地 `~/Library/Application Support/QQMusicOrganizer/session.cache`（`0o600`）仅保存索引
+- **Linux**：优先写入 **Freedesktop Secret Service**（`secret-tool`，支持 GNOME Keyring / KWallet），若无桌面密钥环则回退至 AES-256-GCM 加密文件 `~/.local/share/qqmusic-organizer/session.cache`（`0o600`，可配合 `QQMUSIC_SESSION_KEY` 自定义口令）
 
-该文件只能由当前 Windows 用户解密。后续启动会自动复用；只有 QQ 音乐明确返回登录失效时才重新打开登录窗口。主动退出：
+后续启动会自动复用；只有 QQ 音乐明确返回登录失效时才重新触发登录。主动退出：
 
 ```powershell
 qqmusic-mcp logout
@@ -458,19 +496,26 @@ qqmusic-mcp serve --port 8765 --login-timeout 600
 qqmusic-mcp stdio                     标准 MCP stdio 服务
 qqmusic-mcp serve                     前台 HTTP 服务
 qqmusic-mcp start/status/stop         管理后台 HTTP 服务
-qqmusic-mcp login [--force]           登录并用 DPAPI 保存会话
-qqmusic-mcp setup --client <client>   登录、注册并检查安装
-qqmusic-mcp doctor --client <client>  检查命令、浏览器、登录和注册
-qqmusic-mcp install --client codex    注册 Codex MCP
-qqmusic-mcp config --client <client>  输出客户端配置
-qqmusic-mcp logout                    删除 DPAPI 登录缓存
+qqmusic-mcp login [--force] [--qr] [--cookie-stdin] [--cookie-env] [--manual-cookie]  登录并加密保存会话（支持云电脑扫码/无头 Linux）
+qqmusic-mcp install-browser [--with-deps]                                             安装无头 Chromium 供云电脑扫码登录
+qqmusic-mcp setup --client <client> [--skip-login]                                    登录、注册并检查安装（支持 codex/claude/cursor/vscode/muse/grok）
+qqmusic-mcp doctor --client <client>           检查命令、浏览器、登录和注册
+qqmusic-mcp install --client <client>          注册或输出客户端 MCP 配置
+qqmusic-mcp config --client <client>           输出客户端配置
+qqmusic-mcp logout                             删除已保存的加密登录缓存
 qqmusic-mcp uninstall [--purge]       移除 Codex 注册，可选退出登录
 qqmusic-mcp token                     生成 HTTP Bearer Token
 ```
 
 ## 数据与安全
 
-本地数据位于 `%LOCALAPPDATA%\QQMusicOrganizer`：
+本地数据目录（可通过 `QQMUSIC_ORGANIZER_DATA_DIR` 覆盖）：
+
+- **Windows**：`%LOCALAPPDATA%\QQMusicOrganizer`
+- **macOS**：`~/Library/Application Support/QQMusicOrganizer`
+- **Linux**：`${XDG_DATA_HOME:-~/.local/share}/qqmusic-organizer`
+
+目录内容：
 
 - `exports/`：歌曲快照、CSV 和摘要。
 - `plans/`：草稿、冻结计划、预览和 SHA-256。
@@ -479,7 +524,7 @@ qqmusic-mcp token                     生成 HTTP Bearer Token
 - `smart_playlists/`：规则歌单定义、最近一次差异预览与确认哈希。
 - `metadata/`：按歌曲 MID 缓存的详情、分类辅助字段和可选歌词片段。
 - `capabilities.json`：最近一次写入探针结果。
-- `session.dpapi`：DPAPI 加密后的登录态。
+- `session.dpapi`（Windows）/ `session.cache`（macOS & Linux）：加密会话或系统密钥环索引。
 
 安全边界：
 
@@ -520,11 +565,18 @@ qqmusic-mcp login --force --login-timeout 600
 qqmusic-mcp doctor --client codex
 ```
 
-命令在当前窗口找不到：安装器已更新当前用户的 `PATH`，请重新打开 PowerShell 后再运行 `qqmusic-mcp doctor`。
+命令在当前窗口找不到：安装器已提示/更新 `PATH`，请重新打开终端后再运行 `qqmusic-mcp doctor`。
 
 HTTP 服务未就绪：
 
+```bash
+# macOS / Linux
+qqmusic-mcp status
+tail -n 50 ~/Library/Application\ Support/QQMusicOrganizer/service.err.log 2>/dev/null || tail -n 50 ~/.local/share/qqmusic-organizer/service.err.log
+```
+
 ```powershell
+# Windows (PowerShell)
 qqmusic-mcp status
 Get-Content "$env:LOCALAPPDATA\QQMusicOrganizer\service.err.log" -Tail 50
 ```

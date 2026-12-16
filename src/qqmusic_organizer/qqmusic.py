@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import json
 import asyncio
@@ -67,18 +68,31 @@ class QQMusicClient:
     def __init__(self, raw_cookie: str, transport: httpx.AsyncBaseTransport | None = None):
         self.cookies = parse_cookie(raw_cookie)
         self.uin = normalized_uin(self.cookies)
-        self.g_tk = gtk(self.cookies.get("p_skey") or self.cookies.get("skey") or "")
-        self.http = httpx.AsyncClient(
-            cookies=self.cookies,
-            headers={
+        self.g_tk = gtk(
+            self.cookies.get("p_skey")
+            or self.cookies.get("skey")
+            or self.cookies.get("qqmusic_key")
+            or self.cookies.get("qm_keyst")
+            or ""
+        )
+        client_kwargs: dict[str, Any] = {
+            "cookies": self.cookies,
+            "headers": {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36",
                 "Referer": "https://y.qq.com/",
                 "Origin": "https://y.qq.com",
             },
-            timeout=30,
-            follow_redirects=True,
-            transport=transport,
-        )
+            "timeout": 30,
+            "follow_redirects": True,
+            "transport": transport,
+        }
+        if transport is None:
+            qq_proxy = os.environ.get("QQMUSIC_PROXY", "").strip()
+            if qq_proxy.lower() in ("none", "direct"):
+                client_kwargs["trust_env"] = False
+            elif qq_proxy:
+                client_kwargs["proxy"] = qq_proxy
+        self.http = httpx.AsyncClient(**client_kwargs)
 
     async def close(self) -> None:
         await self.http.aclose()

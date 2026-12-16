@@ -379,8 +379,10 @@ async def test_export_metadata_enrichment_uses_cache(tmp_path: Path) -> None:
 async def test_mcp_tools_expose_safety_annotations(tmp_path: Path) -> None:
     organizer = Organizer(client=FakeWriteClient(), storage=Storage(tmp_path))  # type: ignore[arg-type]
     tools = {tool.name: tool for tool in await build_mcp(organizer).list_tools()}
-    assert len(tools) == 34
+    assert len(tools) == 38
     assert tools["qqmusic_status"].annotations.readOnlyHint is True
+    assert tools["qqmusic_login_qr_start"].annotations.readOnlyHint is False
+    assert tools["qqmusic_login_qr_status"].annotations.readOnlyHint is True
     assert tools["qqmusic_create_playlist"].annotations.destructiveHint is False
     assert tools["qqmusic_apply_smart_playlist_sync"].annotations.destructiveHint is True
 
