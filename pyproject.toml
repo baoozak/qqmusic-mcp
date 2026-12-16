@@ -20,7 +20,7 @@ classifiers = [
   "Topic :: Multimedia :: Sound/Audio",
 ]
 dependencies = [
-  "httpx>=0.28,<1",
+  "httpx[socks]>=0.28,<1",
   "mcp>=1.12,<2",
   "playwright>=1.58,<2",
   "pydantic>=2.10,<3",

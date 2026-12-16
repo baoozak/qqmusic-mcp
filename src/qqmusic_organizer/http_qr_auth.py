@@ -44,9 +44,13 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
 
-_PTUI_CB_RE = re.compile(
-    r"ptuiCB\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\)"
+_PTUI_CB_RE = re.compile(r"\s*\ufeff?\s*ptuiCB\s*\((.*)\)\s*;?\s*", re.DOTALL)
+_PTUI_ARG_RE = re.compile(
+    r"""\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|([0-9]+))\s*(?:,|$)""",
+    re.DOTALL,
 )
+_JS_ESCAPE_RE = re.compile(r"""\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(['"\\/]))""")
+_QQ_CHECK_SIG_HOSTS = {"ssl.ptlogin2.graph.qq.com", "ssl.ptlogin2.qq.com"}
 _WX_UUID_RE = re.compile(r"/connect/qrcode/([A-Za-z0-9_-]+)")
 _WX_POLL_RE = re.compile(r"wx_errcode\s*=\s*(\d+)\s*;\s*window\.wx_code\s*=\s*'([^']*)'")
 
@@ -60,23 +64,40 @@ def ptqrtoken(qrsig: str) -> int:
 
 
 def parse_ptui_cb(body: str) -> tuple[str, str, str, str, str, str]:
-    match = _PTUI_CB_RE.search(body)
+    # Parse the protocol fields without executing JavaScript. Ignore additional
+    # metadata: production callbacks can add fields after the nickname.
+    match = _PTUI_CB_RE.fullmatch(body)
     if not match:
-        raise RuntimeError(f"Unexpected ptqrlogin response: {body.strip()[:160]}")
-    return (
-        match.group(1),
-        match.group(2),
-        match.group(3),
-        match.group(4),
-        match.group(5),
-        match.group(6),
-    )
+        raise RuntimeError("Unexpected ptqrlogin response format")
+
+    def unescape(m: re.Match[str]) -> str:
+        escaped = m.group(1) or m.group(2)
+        return chr(int(escaped, 16)) if escaped else m.group(3)
+
+    args = match.group(1)
+    fields: list[str] = []
+    pos = 0
+    for index in range(6):
+        arg = _PTUI_ARG_RE.match(args, pos)
+        if not arg:
+            # Nickname is display-only and isn't needed to complete sign-in.
+            if index == 5:
+                fields.append("")
+                break
+            raise RuntimeError("Unexpected ptqrlogin response fields")
+        value = next(part for part in arg.groups() if part is not None)
+        fields.append(_JS_ESCAPE_RE.sub(unescape, value))
+        pos = arg.end()
+    code, subcode, redirect_url, redirect, message, nickname = fields
+    if not (code.isascii() and code.isdecimal()):
+        raise RuntimeError("Unexpected ptqrlogin status format")
+    return code, subcode, redirect_url, redirect, message, nickname
 
 
 def parse_wx_poll(body: str) -> tuple[int, str]:
     match = _WX_POLL_RE.search(body)
     if not match:
-        raise RuntimeError(f"Unexpected WeChat QR poll response: {body.strip()[:160]}")
+        raise RuntimeError("Unexpected WeChat QR poll response format")
     return int(match.group(1)), match.group(2)
 
 
@@ -128,6 +149,15 @@ def _build_http_client(
             else:
                 kwargs["proxy"] = raw_proxy
     return httpx.AsyncClient(**kwargs)
+
+
+def _safe_qr_error(error: Exception) -> str:
+    # HTTPX errors may include request URLs carrying auth codes or signatures.
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"QQ Music login request failed (HTTP {error.response.status_code})"
+    if isinstance(error, httpx.RequestError):
+        return f"QQ Music login request failed ({type(error).__name__})"
+    return str(error)
 
 
 def _collect_cookies_dict(jar: httpx.Cookies, *extras: dict[str, str]) -> dict[str, str]:
@@ -250,7 +280,7 @@ class HttpQRLoginSession:
             self._cleanup_qr_file()
             await self._close_client()
             self._state.status = "failed"
-            self._state.error = str(error)
+            self._state.error = _safe_qr_error(error)
             raise
 
     async def _start_qq(self) -> bytes:
@@ -346,7 +376,7 @@ class HttpQRLoginSession:
             await self._close_client()
             self._state.status = "failed"
             self._state.qr_image_path = None
-            self._state.error = str(error)
+            self._state.error = _safe_qr_error(error)
             return self.status()
 
         return self.status()
@@ -410,10 +440,21 @@ class HttpQRLoginSession:
             self._state.message = "QQ 扫码登录成功"
             self._state.result = result
             return True
-        raise RuntimeError(f"Unexpected QQ ptqrlogin code={code!r}: {msg}")
+        raise RuntimeError(f"Unexpected QQ ptqrlogin status {code}")
 
     async def _exchange_qq_sigx_for_cookie(self, sigx_url: str) -> str:
         assert self._client is not None
+        try:
+            target = urlsplit(sigx_url)
+            allowed = (
+                target.scheme == "https" and target.hostname in _QQ_CHECK_SIG_HOSTS
+                and target.port in (None, 443) and target.username is None
+                and target.password is None and target.path == "/check_sig"
+            )
+        except ValueError:
+            allowed = False
+        if not allowed:
+            raise RuntimeError("QQ ptqrlogin returned an invalid check_sig redirect")
         # Step 1: check_sig sets graph.qq.com p_skey / skey / uin cookies.
         sig_resp = await self._client.get(sigx_url, headers={"Referer": "https://xui.ptlogin2.qq.com/"})
         if sig_resp.status_code not in (200, 301, 302):

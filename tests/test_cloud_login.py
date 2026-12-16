@@ -11,7 +11,7 @@ import pytest
 
 from qqmusic_organizer import cli
 from qqmusic_organizer.auth_session import SessionManager
-from qqmusic_organizer.http_qr_auth import HttpQRLoginSession, HttpQRLoginState, ptqrtoken
+from qqmusic_organizer.http_qr_auth import HttpQRLoginSession, HttpQRLoginState, parse_ptui_cb, parse_wx_poll, ptqrtoken
 from qqmusic_organizer.organizer import Organizer
 from qqmusic_organizer.qqmusic import AuthenticationError, Playlist
 from qqmusic_organizer.server import build_mcp
@@ -299,6 +299,8 @@ def test_launch_browser_forwards_proxy_and_disables_quic(monkeypatch) -> None:
 
     for key in ("QQMUSIC_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(key, raising=False)
+    for key in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv("QQMUSIC_BROWSER_PATH", raising=False)
     monkeypatch.setenv("HTTPS_PROXY", "http://user:pw@proxy.local:3128")
 
@@ -361,6 +363,50 @@ def test_goto_retries_with_ignore_https_errors_only_for_sandbox_custom_ca_proxy(
 # Pure-HTTP QQ ptlogin2 and WeChat QR login full protocol tests (no Chromium)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize(
+    "callback",
+    [
+        r"""ptuiCB('0','0','https:\/\/ssl.ptlogin2.graph.qq.com/check_sig?sig=test',0,'ok','O\'Reilly','extra');""",
+        """ptuiCB("0","0","https://ssl.ptlogin2.graph.qq.com/check_sig?sig=test","0","ok");""",
+        """ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?sig=test','0','ok','nickname', 1);""",
+    ],
+)
+def test_ptui_callback_accepts_production_field_variations(callback: str) -> None:
+    code, _, url, _, _, _ = parse_ptui_cb(callback)
+    assert code == "0"
+    assert url == "https://ssl.ptlogin2.graph.qq.com/check_sig?sig=test"
+
+
+def test_qr_parse_errors_do_not_include_secrets() -> None:
+    for parser in (parse_ptui_cb, parse_wx_poll):
+        with pytest.raises(RuntimeError) as exc:
+            parser("malformed response: SECRET_SIGNATURE")
+        assert "SECRET_SIGNATURE" not in str(exc.value)
+
+
+@pytest.mark.anyio
+async def test_qq_check_sig_rejects_untrusted_redirect(tmp_path: Path) -> None:
+    def no_network(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("An untrusted redirect must not make a request")
+
+    async def no_login(cookie: str) -> dict:
+        raise AssertionError("An untrusted redirect must not log in")
+
+    session = HttpQRLoginSession(
+        method="qq", timeout_seconds=30, qr_path=tmp_path / "qr.png",
+        on_cookie=no_login, transport=httpx.MockTransport(no_network),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(no_network)) as client:
+        session._client = client
+        for target in (
+            "https://not-qq.example/check_sig?sig=test",
+            "https://ssl.ptlogin2.graph.qq.com@not-qq.example/check_sig",
+            "http://ssl.ptlogin2.graph.qq.com/check_sig",
+        ):
+            with pytest.raises(RuntimeError, match="invalid check_sig redirect"):
+                await session._exchange_qq_sigx_for_cookie(target)
+
+
 @pytest.mark.anyio
 async def test_http_qq_ptlogin_full_protocol_flow(tmp_path: Path) -> None:
     poll_count = 0
@@ -386,7 +432,7 @@ async def test_http_qq_ptlogin_full_protocol_flow(tmp_path: Path) -> None:
                 return httpx.Response(200, text="ptuiCB('67','0','','0','二维码认证中。', '')")
             return httpx.Response(
                 200,
-                text="ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok','0','登录成功！', 'TestUser')",
+                text="ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok','0','登录成功！', 'TestUser', 'extra');",
             )
         if "ssl.ptlogin2.graph.qq.com/check_sig" in url:
             return httpx.Response(
