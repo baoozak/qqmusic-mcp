@@ -16,10 +16,9 @@ real QQ Music Cookie or MCP bearer token.
 
 - The MCP binds HTTP mode to `127.0.0.1` only and requires a bearer token.
 - Standard stdio mode does not expose a network port.
-- QQ Music login Cookies are encrypted with Windows DPAPI for the current user.
+- QQ Music login Cookies are protected with OS-native secret storage: Windows DPAPI on Windows, macOS Keychain (`/usr/bin/security -i` via stdin, never passing secrets in argv) on macOS, and Freedesktop Secret Service (`secret-tool` via stdin) on Linux. When an OS keyring is unavailable (such as headless Linux or SSH), the session falls back to an AES-256-GCM encrypted file with `0o600` permissions (keyed by `QQMUSIC_SESSION_KEY` or a `0o600` per-host key file), never plaintext.
 - Cookies and bearer tokens are excluded from logs and MCP responses.
-- The installer downloads wheels only from this repository's latest GitHub
-  Release and verifies the accompanying SHA-256 before installation.
+- The Windows (`install.ps1`) and macOS/Linux (`install.sh`) installers download wheels only from this repository's latest GitHub Release and verify the accompanying SHA-256 before installation.
 - Browser login is validated against QQ Music before the encrypted session is
   saved; the installer never receives or prints the Cookie.
 - A write probe must succeed before a plan can be applied.

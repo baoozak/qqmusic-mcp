@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $repository = "baoozak/qqmusic-mcp"
 $releaseApi = "https://api.github.com/repos/$repository/releases/latest"
-$allowedClients = @("codex", "claude", "cursor", "vscode")
+$allowedClients = @("codex", "claude", "cursor", "vscode", "muse", "grok")
 
 function Find-Uv {
     $command = Get-Command uv -ErrorAction SilentlyContinue
@@ -106,7 +106,7 @@ try {
 
     $client = $env:QQMUSIC_MCP_CLIENT
     if (-not $client) {
-        Write-Host "Supported clients: codex, claude, cursor, vscode"
+        Write-Host "Supported clients: codex, claude, cursor, vscode, muse, grok"
         $client = Read-Host "Choose an MCP client [codex]"
         if (-not $client) {
             $client = "codex"

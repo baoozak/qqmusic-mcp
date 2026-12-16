@@ -1,0 +1,47 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "qqmusic-mcp",
+  "version": "1.1.0",
+  "description": "Safe QQ Music personal library organizer, analyzer, and smart-playlist manager powered by MCP with write-probe, plan freeze, and rollback safeguards.",
+  "author": {
+    "name": "baoozak",
+    "url": "https://github.com/baoozak/qqmusic-mcp"
+  },
+  "homepage": "https://github.com/baoozak/qqmusic-mcp",
+  "repository": "https://github.com/baoozak/qqmusic-mcp",
+  "license": "MIT",
+  "keywords": [
+    "qq-music",
+    "music",
+    "playlist",
+    "mcp",
+    "library-organizer",
+    "smart-playlist",
+    "audio"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "QQ Music Organizer",
+        "shortDescription": "Analyze, organize, and sync QQ Music playlists safely",
+        "longDescription": "Manage your personal QQ Music library safely through 34 MCP tools: run read-only library health checks (duplicates, empty playlists, unorganized liked songs), preview and sync persistent rule-based smart playlists, enrich track metadata, and organize your Liked Songs using a frozen SHA-256 plan, write-probe verification, 20-song read-back batches, and run-level rollback. Liked Songs (dirId 201) is strictly read-only.",
+        "developerName": "baoozak",
+        "category": "Productivity",
+        "capabilities": [
+          "Interactive",
+          "Read",
+          "Write"
+        ],
+        "websiteURL": "https://github.com/baoozak/qqmusic-mcp",
+        "defaultPrompt": [
+          "先检查我的 QQ 音乐登录状态，并做一次只读音乐库体检（重复歌曲、空歌单和未整理歌曲）。",
+          "帮我预览同步一张规则歌单：从我喜欢中筛选周杰伦的歌曲，先展示新增和移除差异，不要直接写入。",
+          "按安全流程整理我的 QQ 音乐我喜欢：先完整备份、分析分类并展示预览，等我确认后再冻结、运行写探针并应用。"
+        ],
+        "brandColor": "#31C27C",
+        "composerIcon": "./assets/icon.svg",
+        "logo": "./assets/logo.png"
+      }
+    }
+  }
+}

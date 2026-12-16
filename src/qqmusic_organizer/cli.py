@@ -5,6 +5,7 @@ import asyncio
 import getpass
 import json
 import os
+import shlex
 import socket
 import secrets
 import shutil
@@ -20,7 +21,7 @@ import uvicorn
 from .organizer import Organizer
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError, parse_cookie
 from .server import build_mcp
-from .session_cache import delete_cookie, load_cookie, save_cookie
+from .session_cache import default_session_path, delete_cookie, detect_session_backend, load_cookie, save_cookie
 from .storage import Storage, default_data_dir
 
 
@@ -65,8 +66,22 @@ def _validate_session(raw_cookie: str) -> int:
     return asyncio.run(validate())
 
 
+def _session_cache_path() -> Path:
+    return default_session_path(default_data_dir())
+
+
+def _platform_name() -> str:
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return sys.platform
+
+
 def _create_organizer(args: argparse.Namespace) -> tuple[Organizer, QQMusicClient]:
-    cache_path = default_data_dir() / "session.dpapi"
+    cache_path = _session_cache_path()
     raw_cookie: str | None = None
     if not args.manual_cookie:
         try:
@@ -135,12 +150,15 @@ def stdio(args: argparse.Namespace) -> int:
 
 
 def _command() -> str:
-    executable = Path(sys.argv[0]).resolve()
-    if executable.exists() and executable.suffix.casefold() == ".exe":
-        return str(executable)
-    launcher = Path(sys.executable).resolve().with_name("qqmusic-mcp.exe")
-    if launcher.exists():
-        return str(launcher)
+    argv0 = Path(sys.argv[0])
+    if argv0.is_file() and argv0.name.casefold() in ("qqmusic-mcp", "qqmusic-mcp.exe"):
+        return str(argv0.resolve())
+    python_dir = Path(sys.executable).resolve().parent
+    launcher_names = ("qqmusic-mcp.exe", "qqmusic-mcp") if os.name == "nt" else ("qqmusic-mcp", "qqmusic-mcp.exe")
+    for name in launcher_names:
+        launcher = python_dir / name
+        if launcher.is_file():
+            return str(launcher)
     return shutil.which("qqmusic-mcp") or "qqmusic-mcp"
 
 
@@ -189,6 +207,57 @@ def _process_path(pid: int) -> Path | None:
         ctypes.windll.kernel32.CloseHandle(process)
 
 
+def _process_cmdline(pid: int) -> list[str] | None:
+    if pid <= 0 or os.name == "nt":
+        return None
+    if sys.platform.startswith("linux"):
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return None
+        parts = [item.decode("utf-8", errors="ignore") for item in raw.split(b"\x00") if item]
+        return parts or None
+    result = subprocess.run(
+        ["ps", "-p", str(pid), "-o", "command="],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    try:
+        return shlex.split(result.stdout.strip())
+    except ValueError:
+        return result.stdout.strip().split()
+
+
+def _is_managed_process(pid: int, expected_command: str) -> bool:
+    if pid <= 0 or not expected_command:
+        return False
+    expected = Path(expected_command).resolve()
+    if os.name == "nt":
+        actual = _process_path(pid)
+        return actual is not None and actual == expected
+    cmdline = _process_cmdline(pid)
+    if not cmdline or "serve" not in cmdline:
+        return False
+    candidates: list[str] = list(cmdline[:2])
+    if sys.platform.startswith("linux"):
+        try:
+            candidates.append(str(Path(f"/proc/{pid}/exe").resolve()))
+        except OSError:
+            pass
+    for item in candidates:
+        try:
+            if Path(item).resolve() == expected:
+                return True
+        except OSError:
+            pass
+        if Path(item).name in ("qqmusic-mcp", "qqmusic-mcp.exe"):
+            return True
+    return False
+
+
 def start(args: argparse.Namespace) -> int:
     state = _read_service()
     if state and _process_exists(int(state.get("pid", 0))) and _is_port_open(int(state.get("port", 8765))):
@@ -202,15 +271,20 @@ def start(args: argparse.Namespace) -> int:
     env = os.environ.copy()
     env["QQMUSIC_ORGANIZER_TOKEN"] = token
     default_data_dir().mkdir(parents=True, exist_ok=True)
-    creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if os.name == "nt" else 0
+    popen_kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "env": env,
+    }
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    else:
+        popen_kwargs["start_new_session"] = True
     with SERVICE_STDOUT.open("a", encoding="utf-8") as stdout, SERVICE_STDERR.open("a", encoding="utf-8") as stderr:
         process = subprocess.Popen(
             [_command(), "serve", "--port", str(args.port), "--login-timeout", str(args.login_timeout)],
-            stdin=subprocess.DEVNULL,
             stdout=stdout,
             stderr=stderr,
-            env=env,
-            creationflags=creation_flags,
+            **popen_kwargs,
         )
     Storage._write_json(SERVICE_FILE, {"pid": process.pid, "port": args.port, "command": _command()})
     deadline = time.monotonic() + args.wait
@@ -245,9 +319,7 @@ def stop(_: argparse.Namespace) -> int:
         return 0
     pid = int(state.get("pid", 0))
     if _process_exists(pid):
-        expected = Path(str(state.get("command", ""))).resolve()
-        actual = _process_path(pid)
-        if actual is None or actual != expected:
+        if not _is_managed_process(pid, str(state.get("command", ""))):
             print("Refusing to stop a process that is not QQ Music Organizer.", file=sys.stderr)
             return 2
         os.kill(pid, signal.SIGTERM)
@@ -260,14 +332,17 @@ def stop(_: argparse.Namespace) -> int:
 
 
 def logout(_: argparse.Namespace) -> int:
-    delete_cookie(default_data_dir() / "session.dpapi")
+    delete_cookie(_session_cache_path())
+    if os.name != "nt":
+        delete_cookie(default_data_dir() / "session.dpapi")
     print("Encrypted QQ Music login cache removed.")
     return 0
 
 
 def login(args: argparse.Namespace) -> int:
-    cache_path = default_data_dir() / "session.dpapi"
-    if not args.force:
+    cache_path = _session_cache_path()
+    manual_cookie = bool(getattr(args, "manual_cookie", False))
+    if not args.force and not manual_cookie:
         try:
             cached = load_cookie(cache_path)
             if cached is not None:
@@ -285,36 +360,25 @@ def login(args: argparse.Namespace) -> int:
     else:
         delete_cookie(cache_path)
     try:
-        raw_cookie = _capture_login_cookie(args.login_timeout)
+        if manual_cookie:
+            raw_cookie = getpass.getpass("Paste QQ Music Cookie (hidden): ").strip()
+        else:
+            raw_cookie = _capture_login_cookie(args.login_timeout)
         parse_cookie(raw_cookie)
         playlist_count = _validate_session(raw_cookie)
         save_cookie(cache_path, raw_cookie)
     except (AuthenticationError, OSError, QQMusicError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"QQ Music login failed: {error}", file=sys.stderr)
         return 2
-    print(f"QQ Music login saved securely. Accessible playlists: {playlist_count}.")
+    backend = detect_session_backend(cache_path)
+    print(f"QQ Music login saved securely ({backend}). Accessible playlists: {playlist_count}.")
     return 0
 
 
 def _installed_browser() -> str | None:
-    names = ("chrome.exe", "msedge.exe")
-    for name in names:
-        found = shutil.which(name)
-        if found:
-            return str(Path(found).resolve())
-    roots = [os.environ.get("LOCALAPPDATA"), os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")]
-    relative_paths = (
-        Path("Google/Chrome/Application/chrome.exe"),
-        Path("Microsoft/Edge/Application/msedge.exe"),
-    )
-    for root in roots:
-        if not root:
-            continue
-        for relative in relative_paths:
-            candidate = Path(root) / relative
-            if candidate.is_file():
-                return str(candidate.resolve())
-    return None
+    from .browser_auth import find_installed_browser
+
+    return find_installed_browser()
 
 
 def _resolved_command(command: str) -> Path | None:
@@ -357,9 +421,10 @@ def doctor(args: argparse.Namespace) -> int:
     command_path = _resolved_command(command)
     command_ready = command_path is not None
     browser = _installed_browser()
+    cache_path = _session_cache_path()
     session = "missing"
     try:
-        raw_cookie = load_cookie(default_data_dir() / "session.dpapi")
+        raw_cookie = load_cookie(cache_path)
         if raw_cookie is not None:
             parse_cookie(raw_cookie)
             _validate_session(raw_cookie)
@@ -373,8 +438,13 @@ def doctor(args: argparse.Namespace) -> int:
     if args.client == "codex":
         client_status = _codex_registration_status(command)
 
+    platform = _platform_name()
+    platform_supported = platform in ("windows", "macos", "linux")
     report = {
-        "windows": os.name == "nt",
+        "platform": platform,
+        "platform_supported": platform_supported,
+        "data_dir": str(default_data_dir()),
+        "session_backend": detect_session_backend(cache_path),
         "command": str(command_path) if command_ready else None,
         "browser": browser,
         "session": session,
@@ -382,7 +452,7 @@ def doctor(args: argparse.Namespace) -> int:
         "client_status": client_status,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    required = [report["windows"], command_ready, browser is not None, session == "valid"]
+    required = [platform_supported, command_ready, (browser is not None or session == "valid"), session == "valid"]
     if args.client == "codex":
         required.append(client_status == "registered")
     return 0 if all(required) else 1
@@ -393,6 +463,8 @@ def config(args: argparse.Namespace) -> int:
     server = {"command": command, "args": ["stdio"]}
     if args.client == "vscode":
         payload = {"servers": {"qqmusic-mcp": {"type": "stdio", **server}}}
+    elif args.client in ("muse", "grok"):
+        payload = {"mcpServers": {"qqmusic-mcp": {"type": "stdio", **server}}}
     else:
         payload = {"mcpServers": {"qqmusic-mcp": server}}
     print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -419,7 +491,13 @@ def install(args: argparse.Namespace) -> int:
 
 
 def setup(args: argparse.Namespace) -> int:
-    login_result = login(argparse.Namespace(login_timeout=args.login_timeout, force=args.force_login))
+    login_result = login(
+        argparse.Namespace(
+            login_timeout=args.login_timeout,
+            force=args.force_login,
+            manual_cookie=bool(getattr(args, "manual_cookie", False)),
+        )
+    )
     if login_result:
         return login_result
     install_result = install(argparse.Namespace(client=args.client))
@@ -466,20 +544,22 @@ def make_parser() -> argparse.ArgumentParser:
     login_parser = subparsers.add_parser("login", help="log in before starting an MCP client")
     login_parser.add_argument("--login-timeout", type=int, default=600)
     login_parser.add_argument("--force", action="store_true", help="replace an existing saved login")
+    login_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden prompt (for headless Linux)")
     login_parser.set_defaults(func=login)
     install_parser = subparsers.add_parser("install", help="register this MCP with a client")
-    install_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode"], default="codex")
+    install_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     install_parser.set_defaults(func=install)
     config_parser = subparsers.add_parser("config", help="print MCP client configuration JSON")
-    config_parser.add_argument("--client", choices=["claude", "cursor", "vscode"], default="claude")
+    config_parser.add_argument("--client", choices=["claude", "cursor", "vscode", "muse", "grok"], default="claude")
     config_parser.set_defaults(func=config)
     setup_parser = subparsers.add_parser("setup", help="log in, register a client, and verify the installation")
-    setup_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode"], default="codex")
+    setup_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     setup_parser.add_argument("--login-timeout", type=int, default=600)
     setup_parser.add_argument("--force-login", action="store_true")
+    setup_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden prompt (for headless Linux)")
     setup_parser.set_defaults(func=setup)
     doctor_parser = subparsers.add_parser("doctor", help="check the local installation and login")
-    doctor_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode"], default="codex")
+    doctor_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     doctor_parser.set_defaults(func=doctor)
     uninstall_parser = subparsers.add_parser("uninstall", help="stop the service and remove Codex registration")
     uninstall_parser.add_argument("--purge", action="store_true", help="also remove the encrypted login cache")

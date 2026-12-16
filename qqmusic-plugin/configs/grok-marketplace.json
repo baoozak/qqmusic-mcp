@@ -1,0 +1,34 @@
+{
+  "name": "qqmusic-mcp-marketplace",
+  "description": "QQ Music personal library organizer plugin for Grok Build and Grok Bot.",
+  "owner": {
+    "name": "baoozak"
+  },
+  "plugins": [
+    {
+      "name": "qqmusic-mcp",
+      "description": "Safe QQ Music personal library analyzer, smart-playlist syncer, and Liked Songs organizer via 34 MCP tools.",
+      "category": "productivity",
+      "source": {
+        "url": "https://github.com/baoozak/qqmusic-mcp",
+        "sha": "<40-char-lowercase-git-commit-sha>",
+        "path": "qqmusic-plugin"
+      },
+      "author": {
+        "name": "baoozak"
+      },
+      "tags": [
+        "qq-music",
+        "music",
+        "playlist",
+        "mcp"
+      ],
+      "keywords": [
+        "qq-music",
+        "playlist",
+        "library-organizer",
+        "smart-playlist"
+      ]
+    }
+  ]
+}
