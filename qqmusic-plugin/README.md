@@ -68,11 +68,10 @@ qqmusic-plugin/
 
 在这些平台的云端 Linux VM 上安装完插件后，**不需要本地桌面窗口**，MCP 服务会先以未登录态正常启动，随后支持 3 种登录方式：
 
-1. **对话内无头扫码登录（最推荐）**：
+1. **对话内纯 HTTP 扫码登录（最推荐，免装 Chromium）**：
    - 直接对 Bot 说：“帮我登录 QQ 音乐（用 QQ 或微信扫码）”，或发送 `/qqmusic-login`。
-   - Bot 会调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")`，在云电脑内用无头 Chromium 获取官方二维码 PNG（同时返回内联图片与本地文件路径 `qr_image_path`），直接发到聊天框。
-   - 你用手机 QQ / 微信扫一扫确认，Bot 调用 `qqmusic_login_qr_status` 完成校验并自动加密保存会话、实时热加载，**无需重启 MCP**。
-   - 若云电脑尚未装浏览器，先让 Bot 执行一次 `qqmusic-mcp install-browser`。
+   - Bot 会调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")`，全程通过普通 HTTP（`httpx`）直连 QQ `ptlogin2` 或微信开放平台获取官方二维码图片，**不启动 Chromium**，与 `curl`/Python 一致原生走云电脑出网代理。
+   - 你用手机 QQ / 微信扫一扫确认，Bot 调用 `qqmusic_login_qr_status` 自动通过 `musicu.fcg` 换取 Cookie、校验并加密保存、实时热加载，**无需重启 MCP**。
 2. **云电脑环境变量 / Secret 注入（免浏览器）**：
    - 在云电脑的 Secrets / Environment Variables 中设置 `QQMUSIC_COOKIE`（或把 Cookie 写入私有文件并设置 `QQMUSIC_COOKIE_FILE`），MCP 会在下次调用自动加载。
 3. **非交互终端管道 / 对话直接导入**：

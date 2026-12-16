@@ -93,7 +93,7 @@ QQ 音乐没有官方 API，写接口随时可能被改版或风控。所以在�
 
 | 工具 | 说明 |
 | :--- | :--- |
-| `qqmusic_login_qr_start` | 在云电脑无头浏览器启动 QQ/微信扫码登录，保存二维码 PNG 并内联返回给聊天窗口 |
+| `qqmusic_login_qr_start` | 纯 HTTP 启动 QQ（`ptlogin2`）/微信扫码登录（无需 Chromium，原生走代理），保存并内联返回二维码图片 |
 | `qqmusic_login_qr_status` | 等待/轮询扫码结果，成功后自动校验、加密保存并热加载到当前 MCP（无需重启） |
 | `qqmusic_login_with_cookie` | 通过 Cookie 验证并加密保存登录态（不回显、不进日志），适用于无浏览器环境 |
 | `qqmusic_logout` | 退出登录，取消待扫码会话并清除本地加密会话缓存 |
@@ -426,7 +426,7 @@ qqmusic-mcp setup --client vscode
 
 - **桌面端（Windows / macOS / Linux）**：运行 `qqmusic-mcp login` 会打开隔离的浏览器窗口扫码登录。
 - **云电脑 / 无头 Linux（Grok Bot、ChatGPT Dots、Meta Muse、SSH）**：`qqmusic-mcp stdio` 在未登录时也能直接启动，**不再因缺少 GUI 浏览器而崩溃**。你可以：
-  1. **对话内扫码（推荐）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")` 生成二维码图片发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动完成热加载（如 VM 未安装浏览器可先运行 `qqmusic-mcp install-browser`；若云电脑出网走代理，Playwright 会自动透传 `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`，支持带账密代理与 `socks5h://`；如遇审查代理证书错误可设置 `QQMUSIC_IGNORE_HTTPS_ERRORS=1`）。
+  1. **对话内纯 HTTP 扫码（推荐，无需 Chromium）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")`，全程走 `httpx` 普通 HTTP 请求（自动遵循 `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`），直接把官方二维码发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动换取 Cookie 并热加载。
   2. **终端无头扫码**：`qqmusic-mcp login --qr --method qq`（保存二维码图片到指定路径并等待扫码）。
   3. **环境变量 / 管道免浏览器登录**：设置 `QQMUSIC_COOKIE`（或 `QQMUSIC_COOKIE_FILE`），或运行 `printf '%s' "$COOKIE" | qqmusic-mcp login --cookie-stdin` / `qqmusic-mcp login --manual-cookie`。
 

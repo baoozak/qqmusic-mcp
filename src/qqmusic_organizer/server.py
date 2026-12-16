@@ -29,7 +29,7 @@ def build_mcp(organizer: Organizer) -> FastMCP:
         timeout_seconds: int = 180,
         proxy: str | None = None,
     ) -> list[TextContent | ImageContent]:
-        """Start headless QR-code login for cloud VMs (auto-forwards HTTPS_PROXY/HTTP_PROXY/ALL_PROXY or explicit proxy) and return the scannable QR image."""
+        """Start pure-HTTP QR-code login (QQ ptlogin2 or WeChat qrconnect via httpx, no Chromium needed) and return the scannable QR image."""
         payload, image_bytes = await organizer.start_qr_login(
             method=method,
             timeout_seconds=timeout_seconds,

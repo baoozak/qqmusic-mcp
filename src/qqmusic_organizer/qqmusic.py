@@ -68,7 +68,13 @@ class QQMusicClient:
     def __init__(self, raw_cookie: str, transport: httpx.AsyncBaseTransport | None = None):
         self.cookies = parse_cookie(raw_cookie)
         self.uin = normalized_uin(self.cookies)
-        self.g_tk = gtk(self.cookies.get("p_skey") or self.cookies.get("skey") or "")
+        self.g_tk = gtk(
+            self.cookies.get("p_skey")
+            or self.cookies.get("skey")
+            or self.cookies.get("qqmusic_key")
+            or self.cookies.get("qm_keyst")
+            or ""
+        )
         client_kwargs: dict[str, Any] = {
             "cookies": self.cookies,
             "headers": {

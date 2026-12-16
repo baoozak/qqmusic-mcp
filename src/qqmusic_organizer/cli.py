@@ -19,7 +19,8 @@ from typing import Any
 import uvicorn
 
 from .auth_session import SessionManager, read_env_cookie
-from .browser_auth import HeadlessQRLoginSession, is_headless_environment, proxy_display_server, resolve_proxy_settings
+from .browser_auth import is_headless_environment, proxy_display_server, resolve_proxy_settings
+from .http_qr_auth import HttpQRLoginSession
 from .organizer import Organizer
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError, parse_cookie
 from .server import build_mcp
@@ -331,46 +332,55 @@ def _login_via_headless_qr(
     qr_path = Path(qr_out).expanduser().resolve() if qr_out else (default_data_dir() / "qr" / "login-qr.png")
     captured: dict[str, Any] = {}
 
-    def on_cookie(raw_cookie: str) -> dict[str, Any]:
-        parse_cookie(raw_cookie)
-        playlist_count = _validate_session(raw_cookie)
-        save_cookie(cache_path, raw_cookie)
-        captured["playlist_count"] = playlist_count
-        return {"authenticated": True, "playlist_count": playlist_count}
+    async def _run_http_qr() -> int:
+        async def on_cookie(raw_cookie: str) -> dict[str, Any]:
+            parse_cookie(raw_cookie)
+            client = QQMusicClient(raw_cookie)
+            try:
+                playlist_count = len(await client.list_created_playlists())
+            finally:
+                await client.close()
+            save_cookie(cache_path, raw_cookie)
+            captured["playlist_count"] = playlist_count
+            return {"authenticated": True, "playlist_count": playlist_count}
 
-    session = HeadlessQRLoginSession(
-        method="wechat" if method == "wechat" else "qq",
-        timeout_seconds=min(max(timeout, 30), 600),
-        qr_path=qr_path,
-        on_cookie=on_cookie,
-        proxy=proxy,
-    )
-    try:
-        state, _ = session.start()
-        print(
-            json.dumps(
-                {
-                    "status": state.status,
-                    "method": state.method,
-                    "qr_image_path": state.qr_image_path,
-                    "message": f"Scan the {state.method.upper()} QR code image at {state.qr_image_path} with your phone.",
-                },
-                ensure_ascii=False,
-            ),
-            flush=True,
+        session = HttpQRLoginSession(
+            method="wechat" if method == "wechat" else "qq",
+            timeout_seconds=min(max(timeout, 30), 600),
+            qr_path=qr_path,
+            on_cookie=on_cookie,
+            proxy=proxy,
         )
-        final = session.wait(wait_seconds=float(session.timeout_seconds + 5))
-    except (AuthenticationError, OSError, QQMusicError, RuntimeError, TimeoutError, ValueError) as error:
-        session.cancel()
-        print(f"QQ Music QR login failed: {error}", file=sys.stderr)
-        return 2
+        try:
+            state, _ = await session.start()
+            print(
+                json.dumps(
+                    {
+                        "status": state.status,
+                        "engine": "http",
+                        "method": state.method,
+                        "qr_image_path": state.qr_image_path,
+                        "qr_mime_type": state.qr_mime_type,
+                        "message": f"Scan the {state.method.upper()} QR code image at {state.qr_image_path} with your phone.",
+                    },
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+            final = await session.wait(wait_seconds=float(session.timeout_seconds + 5))
+        except (AuthenticationError, OSError, QQMusicError, RuntimeError, TimeoutError, ValueError) as error:
+            await session.cancel()
+            print(f"QQ Music QR login failed: {error}", file=sys.stderr)
+            return 2
 
-    if final.status != "authenticated":
-        print(f"QQ Music QR login did not complete ({final.status}): {final.error or ''}".strip(), file=sys.stderr)
-        return 2
-    backend = detect_session_backend(cache_path)
-    print(f"QQ Music login saved securely ({backend}). Accessible playlists: {captured.get('playlist_count', 0)}.")
-    return 0
+        if final.status != "authenticated":
+            print(f"QQ Music QR login did not complete ({final.status}): {final.error or ''}".strip(), file=sys.stderr)
+            return 2
+        backend = detect_session_backend(cache_path)
+        print(f"QQ Music login saved securely ({backend}). Accessible playlists: {captured.get('playlist_count', 0)}.")
+        return 0
+
+    return asyncio.run(_run_http_qr())
 
 
 def login(args: argparse.Namespace) -> int:
@@ -517,6 +527,7 @@ def doctor(args: argparse.Namespace) -> int:
         "platform": platform,
         "platform_supported": platform_supported,
         "headless": headless,
+        "qr_login_engine": "http",
         "proxy": proxy_info,
         "data_dir": str(default_data_dir()),
         "session_backend": detect_session_backend(cache_path),
@@ -528,7 +539,7 @@ def doctor(args: argparse.Namespace) -> int:
         "client_status": client_status,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    required = [platform_supported, command_ready, (browser is not None or session == "valid"), session == "valid"]
+    required = [platform_supported, command_ready, session == "valid"]
     if args.client == "codex":
         required.append(client_status == "registered")
     return 0 if all(required) else 1

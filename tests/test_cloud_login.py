@@ -6,11 +6,12 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
+import httpx
 import pytest
 
 from qqmusic_organizer import cli
 from qqmusic_organizer.auth_session import SessionManager
-from qqmusic_organizer.browser_auth import QRLoginState
+from qqmusic_organizer.http_qr_auth import HttpQRLoginSession, HttpQRLoginState, ptqrtoken
 from qqmusic_organizer.organizer import Organizer
 from qqmusic_organizer.qqmusic import AuthenticationError, Playlist
 from qqmusic_organizer.server import build_mcp
@@ -40,14 +41,14 @@ class FakeAuthClient:
 
 
 class FakeQRSession:
-    def __init__(self, *, method, timeout_seconds, qr_path: Path, on_cookie) -> None:
+    def __init__(self, *, method, timeout_seconds, qr_path: Path, on_cookie, proxy=None) -> None:
         self.login_id = "qr-test123456"
         self.method = method
         self.timeout_seconds = timeout_seconds
         self.qr_path = qr_path
         self._on_cookie = on_cookie
         self._cancelled = False
-        self._state = QRLoginState(
+        self._state = HttpQRLoginState(
             login_id=self.login_id,
             method=method,
             status="waiting_for_scan",
@@ -55,19 +56,19 @@ class FakeQRSession:
             expires_at=9_999_999_999.0,
         )
 
-    def start(self) -> tuple[QRLoginState, bytes]:
+    async def start(self) -> tuple[HttpQRLoginState, bytes]:
         self.qr_path.parent.mkdir(parents=True, exist_ok=True)
         self.qr_path.write_bytes(FAKE_PNG)
         return self._state, FAKE_PNG
 
-    def status(self) -> QRLoginState:
+    def status(self) -> HttpQRLoginState:
         return self._state
 
-    def wait(self, wait_seconds: float = 0.0) -> QRLoginState:
+    async def wait(self, wait_seconds: float = 0.0) -> HttpQRLoginState:
         # Simulate user scanning the QR code on their phone
-        result = self._on_cookie("uin=o987654321; qm_keyst=scanned-secret-token")
+        result = await self._on_cookie("uin=o987654321; qm_keyst=scanned-secret-token")
         self.qr_path.unlink(missing_ok=True)
-        self._state = QRLoginState(
+        self._state = HttpQRLoginState(
             login_id=self.login_id,
             method=self.method,
             status="authenticated",
@@ -77,7 +78,7 @@ class FakeQRSession:
         )
         return self._state
 
-    def cancel(self) -> None:
+    async def cancel(self) -> None:
         self._cancelled = True
         self.qr_path.unlink(missing_ok=True)
         self._state.status = "cancelled"
@@ -354,3 +355,174 @@ def test_goto_retries_with_ignore_https_errors_only_for_sandbox_custom_ca_proxy(
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(RuntimeError, match="QQMUSIC_IGNORE_HTTPS_ERRORS=1"):
         browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)
+
+
+# ---------------------------------------------------------------------------
+# Pure-HTTP QQ ptlogin2 and WeChat QR login full protocol tests (no Chromium)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.anyio
+async def test_http_qq_ptlogin_full_protocol_flow(tmp_path: Path) -> None:
+    poll_count = 0
+    captured_cookies: list[str] = []
+    expected_qrsig = "test-qrsig-abcdef"
+    expected_token = str(ptqrtoken(expected_qrsig))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_count
+        url = str(request.url)
+        if "ssl.ptlogin2.qq.com/ptqrshow" in url:
+            return httpx.Response(
+                200,
+                content=FAKE_PNG,
+                headers={"Set-Cookie": f"qrsig={expected_qrsig}; Path=/; Domain=.ptlogin2.qq.com"},
+            )
+        if "ssl.ptlogin2.qq.com/ptqrlogin" in url:
+            assert request.url.params["ptqrtoken"] == expected_token
+            poll_count += 1
+            if poll_count == 1:
+                return httpx.Response(200, text="ptuiCB('66','0','','0','二维码未失效。', '')")
+            if poll_count == 2:
+                return httpx.Response(200, text="ptuiCB('67','0','','0','二维码认证中。', '')")
+            return httpx.Response(
+                200,
+                text="ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok','0','登录成功！', 'TestUser')",
+            )
+        if "ssl.ptlogin2.graph.qq.com/check_sig" in url:
+            return httpx.Response(
+                302,
+                headers=[
+                    ("Location", "https://graph.qq.com/oauth2.0/login_jump"),
+                    ("Set-Cookie", "p_skey=test_pskey_123; Path=/; Domain=graph.qq.com"),
+                    ("Set-Cookie", "uin=o987654321; Path=/; Domain=.qq.com"),
+                ],
+            )
+        if "graph.qq.com/oauth2.0/authorize" in url:
+            body_text = request.content.decode("utf-8")
+            assert "client_id=100497308" in body_text
+            assert "from_ptlogin=1" in body_text
+            assert "g_tk=" in body_text
+            return httpx.Response(
+                302,
+                headers={"Location": "https://y.qq.com/portal/wx_redirect.html?login_type=1&code=QQ_CODE_999&surl=https://y.qq.com/"},
+            )
+        if "musicu.fcg" in url:
+            payload = json.loads(request.content.decode("utf-8"))
+            assert payload["req"]["module"] == "QQConnectLogin.LoginServer"
+            assert payload["req"]["method"] == "QQLogin"
+            assert payload["req"]["param"]["code"] == "QQ_CODE_999"
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "req": {
+                        "code": 0,
+                        "data": {
+                            "musicid": 987654321,
+                            "musickey": "Q_H_L_FAKE_KEY",
+                            "openid": "OPENID_QQ",
+                        },
+                    },
+                },
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    async def on_cookie(raw_cookie: str) -> dict:
+        captured_cookies.append(raw_cookie)
+        return {"authenticated": True, "account_hint": "***4321", "playlist_count": 5}
+
+    qr_path = tmp_path / "qq-qr.png"
+    sess = HttpQRLoginSession(
+        method="qq",
+        timeout_seconds=60,
+        qr_path=qr_path,
+        on_cookie=on_cookie,
+        transport=httpx.MockTransport(handler),
+    )
+    state, img = await sess.start()
+    assert state.status == "waiting_for_scan"
+    assert state.qr_mime_type == "image/png"
+    assert img == FAKE_PNG
+    assert qr_path.is_file()
+
+    # First poll: 66 waiting
+    s1 = await sess.wait(0)
+    assert s1.status == "waiting_for_scan"
+    # Second poll: 67 scanned
+    s2 = await sess.wait(0)
+    assert s2.status == "scanned"
+    # Third poll: 0 confirmed -> check_sig -> authorize -> musicu.fcg -> authenticated
+    s3 = await sess.wait(0)
+    assert s3.status == "authenticated"
+    assert s3.result["playlist_count"] == 5
+    assert not qr_path.exists()
+    assert len(captured_cookies) == 1
+    assert "qm_keyst=Q_H_L_FAKE_KEY" in captured_cookies[0]
+    assert "uin=987654321" in captured_cookies[0]
+    assert "login_type=1" in captured_cookies[0]
+
+
+@pytest.mark.anyio
+async def test_http_wechat_qr_full_protocol_flow_and_expired(tmp_path: Path) -> None:
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+    wx_polls = 0
+    captured_cookies: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal wx_polls
+        url = str(request.url)
+        if "open.weixin.qq.com/connect/qrconnect" in url:
+            return httpx.Response(200, text='<img class="js_qrcode_img" src="/connect/qrcode/WXUUID12345" />')
+        if "open.weixin.qq.com/connect/qrcode/WXUUID12345" in url:
+            return httpx.Response(200, content=fake_jpg)
+        if "lp.open.weixin.qq.com/connect/l/qrconnect" in url:
+            wx_polls += 1
+            if wx_polls == 1:
+                return httpx.Response(200, text="window.wx_errcode=404;window.wx_code='';")
+            return httpx.Response(200, text="window.wx_errcode=405;window.wx_code='WX_CODE_777';")
+        if "musicu.fcg" in url:
+            payload = json.loads(request.content.decode("utf-8"))
+            assert payload["req"]["module"] == "music.login.LoginServer"
+            assert payload["req"]["method"] == "Login"
+            assert payload["req"]["param"]["code"] == "WX_CODE_777"
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "req": {
+                        "code": 0,
+                        "data": {
+                            "musicid": 1122334455,
+                            "musickey": "W_X_FAKE_KEY",
+                            "openid": "WX_OPENID",
+                        },
+                    },
+                },
+            )
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    async def on_cookie(raw_cookie: str) -> dict:
+        captured_cookies.append(raw_cookie)
+        return {"authenticated": True, "account_hint": "***4455", "playlist_count": 3}
+
+    qr_path = tmp_path / "wx-qr.png"
+    sess = HttpQRLoginSession(
+        method="wechat",
+        timeout_seconds=60,
+        qr_path=qr_path,
+        on_cookie=on_cookie,
+        transport=httpx.MockTransport(handler),
+    )
+    state, img = await sess.start()
+    assert state.qr_mime_type == "image/jpeg"
+    assert Path(state.qr_image_path).suffix == ".jpg"
+    assert img == fake_jpg
+
+    s1 = await sess.wait(0)
+    assert s1.status == "scanned"
+    s2 = await sess.wait(0)
+    assert s2.status == "authenticated"
+    assert not Path(state.qr_image_path).exists()
+    assert "wxuin=1122334455" in captured_cookies[0]
+    assert "qm_keyst=W_X_FAKE_KEY" in captured_cookies[0]
+    assert "login_type=2" in captured_cookies[0]
