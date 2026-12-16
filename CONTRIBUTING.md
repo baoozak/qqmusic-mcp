@@ -1,6 +1,6 @@
 # Contributing
 
-This project targets Windows 10/11 and Python 3.11 or newer.
+This project targets Windows 10/11, macOS, and Linux with Python 3.11 or newer.
 
 ```powershell
 git clone https://github.com/baoozak/qqmusic-mcp.git

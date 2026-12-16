@@ -302,7 +302,22 @@ AI 会调用 `qqmusic_preview_smart_playlist_sync` 保存规则并返回
 
 ## 安装
 
-### macOS / Linux
+### 方式 1：安装到智能体云电脑（ChatGPT Dots / Grok Bot，已实测跑通）
+
+对于拥有独立云电脑的 **ChatGPT Dots** 和 **Grok Bot**，不需要你手动敲命令——**直接把本仓库地址发给智能体即可让它自动安装并通过纯 HTTP 扫码登录**：
+
+```text
+请你在你的云电脑里安装这个 QQ 音乐 MCP 仓库：https://github.com/baoozak/qqmusic-mcp
+1. 执行 uv tool install --force "git+https://github.com/baoozak/qqmusic-mcp.git" 并接入 qqmusic-plugin/ 中的 MCP 配置与技能。
+2. 调用 qqmusic_login_qr_start(method="qq")（或 "wechat"）获取官方登录二维码图片发给我扫码（纯 HTTP，无需 Chromium，自动走代理）。
+3. 我扫码后调用 qqmusic_login_qr_status 完成校验并热加载，再帮我做一次只读音乐库体检。
+```
+
+> **关于 Meta Muse**：受 Muse 自身云环境限制，目前无法直接在 Muse 云电脑中运行，请按下方**本地安装**方式部署到自己的电脑（macOS / Linux / Windows），再通过 Muse Code 本地 `stdio` 或本地 `serve` + HTTPS 隧道连接。详见 [`qqmusic-plugin/README.md`](qqmusic-plugin/README.md)。
+
+### 方式 2：本地安装（macOS / Linux / Windows）
+
+#### macOS / Linux
 
 推荐在终端运行自动安装脚本（或在本地克隆目录中运行 `bash install.sh --local`）：
 
@@ -310,7 +325,7 @@ AI 会调用 `qqmusic_preview_smart_playlist_sync` 保存规则并返回
 curl -fsSL https://raw.githubusercontent.com/baoozak/qqmusic-mcp/main/install.sh | bash
 ```
 
-### Windows（PowerShell）
+#### Windows（PowerShell）
 
 推荐在 PowerShell 中运行自动安装脚本：
 

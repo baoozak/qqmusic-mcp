@@ -1,6 +1,6 @@
 ---
 name: qqmusic-cloud-login
-description: Authenticate QQ Music inside headless cloud VMs (Grok Bot, ChatGPT Dots, Meta Muse, SSH/Linux containers) by generating a scannable QQ or WeChat QR code image right in chat, polling login completion, or importing a Cookie securely. Use whenever qqmusic_status reports authenticated=false or the user asks to log in on a cloud VM ("云电脑登录", "扫码登录QQ音乐", "无法登录", "QQ登录", "微信登录", "Cookie登录", "重新登录").
+description: Authenticate QQ Music inside headless cloud VMs (verified on Grok Bot and ChatGPT Dots; Meta Muse should run locally) by fetching a scannable QQ or WeChat QR code image over pure HTTP, polling login completion, or importing a Cookie securely. Use whenever qqmusic_status reports authenticated=false or the user asks to log in ("云电脑登录", "扫码登录QQ音乐", "无法登录", "QQ登录", "微信登录", "Cookie登录", "重新登录").
 license: MIT
 compatibility: Requires the qqmusic-mcp MCP server on Windows 10/11, macOS, or Linux (including headless cloud VMs).
 metadata:
@@ -11,7 +11,7 @@ metadata:
 
 # QQ Music Cloud VM & Headless Login
 
-Use this skill whenever `qqmusic_status` returns `authenticated: false` or the user asks to log in / re-authenticate QQ Music inside a cloud agent VM (**Grok Bot**, **ChatGPT Dots**, **Meta Muse**, or any headless Linux environment).
+Use this skill whenever `qqmusic_status` returns `authenticated: false` or the user asks to log in / re-authenticate QQ Music inside a cloud agent VM (**Grok Bot** or **ChatGPT Dots**, both verified end-to-end; **Meta Muse** should be deployed locally due to Muse's own cloud sandbox restrictions) or any headless Linux environment.
 
 ## Default Workflow: In-Chat QR Code Scan (Preferred — No Cookie Copying Needed)
 
