@@ -13,7 +13,7 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
-| `qqmusic_login_qr_start` | `local_change` | `method: "qq" \| "wechat" = "qq"`, `timeout_seconds: int = 180` | Starts headless Chromium QR login on a cloud VM or local host (timeout 30–600s); saves QR PNG to `qr_image_path` and returns metadata (`TextContent`) + inline QR PNG (`ImageContent`). |
+| `qqmusic_login_qr_start` | `local_change` | `method: "qq" \| "wechat" = "qq"`, `timeout_seconds: int = 180`, `proxy: str \| null = null` | Starts headless Chromium QR login on a cloud VM (auto-forwards `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` into Playwright `launch` & `new_context`); saves QR image to `qr_image_path` and returns metadata (`TextContent`) + inline QR image (`ImageContent`). |
 | `qqmusic_login_qr_status` | `read_only` | `login_id: str \| null = null`, `wait_seconds: int = 20` | Waits `0..60` seconds for phone scan completion; validates, saves encrypted session, deletes temp QR PNG, and hot-activates the running MCP server without restart. |
 | `qqmusic_login_with_cookie` | `local_change` | `cookie: str`, `persist: bool = true` | Validates a QQ Music Cookie, optionally stores it encrypted, and hot-activates the session. Never echoes or logs the raw Cookie. |
 | `qqmusic_logout` | `local_change` | none | Cancels any pending QR login, removes the encrypted session cache, and clears the in-memory session. |

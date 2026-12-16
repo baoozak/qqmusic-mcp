@@ -27,9 +27,14 @@ def build_mcp(organizer: Organizer) -> FastMCP:
     async def qqmusic_login_qr_start(
         method: Literal["qq", "wechat"] = "qq",
         timeout_seconds: int = 180,
+        proxy: str | None = None,
     ) -> list[TextContent | ImageContent]:
-        """Start headless QR-code login for cloud VMs (Grok Bot, ChatGPT Dots, Meta Muse) and return the scannable QR image."""
-        payload, image_bytes = await organizer.start_qr_login(method=method, timeout_seconds=timeout_seconds)
+        """Start headless QR-code login for cloud VMs (auto-forwards HTTPS_PROXY/HTTP_PROXY/ALL_PROXY or explicit proxy) and return the scannable QR image."""
+        payload, image_bytes = await organizer.start_qr_login(
+            method=method,
+            timeout_seconds=timeout_seconds,
+            proxy=proxy,
+        )
         return [
             TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, indent=2)),
             ImageContent(

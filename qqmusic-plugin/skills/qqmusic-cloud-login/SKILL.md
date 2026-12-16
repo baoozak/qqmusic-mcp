@@ -17,8 +17,9 @@ Use this skill whenever `qqmusic_status` returns `authenticated: false` or the u
 
 1. **Check current state:** Call `qqmusic_status`. If `authenticated: true`, no login is needed.
 2. **Start headless QR login:** Ask whether the user prefers **QQ** (default) or **WeChat** if unclear, or default to `"qq"` and call:
-   - `qqmusic_login_qr_start(method="qq", timeout_seconds=180)` (or `method="wechat"`).
-   - This runs headless Chromium on the VM (no GUI desktop required), saves a crisp PNG to `qr_image_path`, and returns both metadata and the inline PNG image.
+   - `qqmusic_login_qr_start(method="qq", timeout_seconds=180)` (or `method="wechat"`, and optional `proxy="http://..."` if the VM proxy isn't exported in env).
+   - Playwright automatically inherits `QQMUSIC_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` (including authenticated proxies and `socks5h://`), disables QUIC when proxying, and saves the QR image to `qr_image_path` while returning the inline image.
+   - If the cloud VM uses a TLS-inspecting HTTPS proxy without `SSL_CERT_FILE` set, advise setting `QQMUSIC_IGNORE_HTTPS_ERRORS=1`.
 3. **Present the QR code to the user:**
    - Display/send the returned QR code image directly in chat (or attach the file at `qr_image_path` if your platform sends images from disk).
    - Tell the user to scan and confirm on their phone with QQ or WeChat, and note how many seconds remain (`expires_in_seconds`).

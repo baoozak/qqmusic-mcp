@@ -236,9 +236,121 @@ def test_cli_login_cookie_stdin_and_cookie_env_and_parsers(monkeypatch, capsys, 
 
     # Parser checks for new cloud flags
     parser = cli.make_parser()
-    qr_args = parser.parse_args(["login", "--qr", "--method", "wechat", "--qr-out", "/tmp/qr.png"])
-    assert qr_args.qr is True and qr_args.method == "wechat" and qr_args.qr_out == "/tmp/qr.png"
+    qr_args = parser.parse_args(["login", "--qr", "--method", "wechat", "--qr-out", "/tmp/qr.png", "--proxy", "http://127.0.0.1:7890"])
+    assert qr_args.qr is True and qr_args.method == "wechat" and qr_args.qr_out == "/tmp/qr.png" and qr_args.proxy == "http://127.0.0.1:7890"
     assert parser.parse_args(["login", "--cookie-stdin"]).cookie_stdin is True
     assert parser.parse_args(["login", "--cookie-env"]).cookie_env is True
     assert parser.parse_args(["setup", "--client", "grok", "--skip-login"]).skip_login is True
     assert parser.parse_args(["install-browser", "--with-deps"]).with_deps is True
+
+
+# ---------------------------------------------------------------------------
+# Proxy parsing, Playwright launch/context forwarding, and custom-CA fallback
+# ---------------------------------------------------------------------------
+
+def test_proxy_env_resolution_credentials_socks5h_and_masking(monkeypatch) -> None:
+    from qqmusic_organizer import browser_auth
+
+    for key in (
+        "QQMUSIC_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+        "ALL_PROXY", "all_proxy", "QQMUSIC_NO_PROXY", "NO_PROXY", "no_proxy",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    assert browser_auth.resolve_proxy_settings() is None
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://alice:p%40ssword@proxy.internal:8080")
+    monkeypatch.setenv("NO_PROXY", "localhost, 127.0.0.1 , .corp.local")
+    resolved = browser_auth.resolve_proxy_settings()
+    assert resolved == {
+        "server": "http://proxy.internal:8080",
+        "username": "alice",
+        "password": "p@ssword",
+        "bypass": "localhost,127.0.0.1,.corp.local",
+    }
+    # Display string must never leak username or password
+    assert browser_auth.proxy_display_server(resolved) == "http://proxy.internal:8080"
+
+    # socks5h:// is converted to socks5:// for Chromium compatibility
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.setenv("ALL_PROXY", "socks5h://127.0.0.1:1080")
+    assert browser_auth.resolve_proxy_settings()["server"] == "socks5://127.0.0.1:1080"
+
+    # Scheme-less proxy defaults to http:// and IPv6 is bracketed
+    assert browser_auth.parse_proxy_url("127.0.0.1:7890") == {"server": "http://127.0.0.1:7890"}
+    assert browser_auth.parse_proxy_url("http://[::1]:8080") == {"server": "http://[::1]:8080"}
+
+    # QQMUSIC_PROXY=none disables inherited env proxy
+    monkeypatch.setenv("QQMUSIC_PROXY", "none")
+    assert browser_auth.resolve_proxy_settings() is None
+
+
+def test_launch_browser_forwards_proxy_and_disables_quic(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from qqmusic_organizer import browser_auth
+
+    captured: list[dict] = []
+
+    class FakeChromium:
+        def launch(self, **kwargs):
+            captured.append(kwargs)
+            return "BROWSER_OK"
+
+    for key in ("QQMUSIC_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("QQMUSIC_BROWSER_PATH", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:pw@proxy.local:3128")
+
+    pw = SimpleNamespace(chromium=FakeChromium())
+    assert browser_auth._launch_browser(pw, headless=True) == "BROWSER_OK"
+    assert captured[0]["proxy"] == {
+        "server": "http://proxy.local:3128",
+        "username": "user",
+        "password": "pw",
+    }
+    assert "--disable-quic" in captured[0]["args"]
+
+
+def test_goto_retries_with_ignore_https_errors_only_for_sandbox_custom_ca_proxy(monkeypatch) -> None:
+    from qqmusic_organizer import browser_auth
+
+    seen_ignore: list[bool] = []
+
+    class FakePage:
+        def __init__(self, ignore: bool) -> None:
+            self.ignore = ignore
+
+        def goto(self, url, **kwargs):
+            if not self.ignore:
+                raise browser_auth.PlaywrightError("Page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://y.qq.com/")
+
+    class FakeContext:
+        def __init__(self, ignore: bool) -> None:
+            self.ignore = ignore
+            self.closed = False
+
+        def new_page(self):
+            return FakePage(self.ignore)
+
+        def close(self):
+            self.closed = True
+
+    class FakeBrowser:
+        def new_context(self, **kwargs):
+            ignore = bool(kwargs.get("ignore_https_errors", False))
+            seen_ignore.append(ignore)
+            return FakeContext(ignore)
+
+    monkeypatch.delenv("QQMUSIC_IGNORE_HTTPS_ERRORS", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/sandbox-proxy-ca.pem")
+    proxy = {"server": "http://127.0.0.1:8080"}
+    ctx, _ = browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)
+    assert seen_ignore == [False, True]
+    assert ctx.ignore is True
+
+    # Without custom CA env var, raises actionable hint instead of silently disabling TLS verification
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    for key in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.raises(RuntimeError, match="QQMUSIC_IGNORE_HTTPS_ERRORS=1"):
+        browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)

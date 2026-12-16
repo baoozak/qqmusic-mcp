@@ -426,7 +426,7 @@ qqmusic-mcp setup --client vscode
 
 - **桌面端（Windows / macOS / Linux）**：运行 `qqmusic-mcp login` 会打开隔离的浏览器窗口扫码登录。
 - **云电脑 / 无头 Linux（Grok Bot、ChatGPT Dots、Meta Muse、SSH）**：`qqmusic-mcp stdio` 在未登录时也能直接启动，**不再因缺少 GUI 浏览器而崩溃**。你可以：
-  1. **对话内扫码（推荐）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")` 生成二维码图片发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动完成热加载（如 VM 未安装浏览器可先运行 `qqmusic-mcp install-browser`）。
+  1. **对话内扫码（推荐）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")` 生成二维码图片发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动完成热加载（如 VM 未安装浏览器可先运行 `qqmusic-mcp install-browser`；若云电脑出网走代理，Playwright 会自动透传 `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`，支持带账密代理与 `socks5h://`；如遇审查代理证书错误可设置 `QQMUSIC_IGNORE_HTTPS_ERRORS=1`）。
   2. **终端无头扫码**：`qqmusic-mcp login --qr --method qq`（保存二维码图片到指定路径并等待扫码）。
   3. **环境变量 / 管道免浏览器登录**：设置 `QQMUSIC_COOKIE`（或 `QQMUSIC_COOKIE_FILE`），或运行 `printf '%s' "$COOKIE" | qqmusic-mcp login --cookie-stdin` / `qqmusic-mcp login --manual-cookie`。
 

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import Browser, BrowserContext, Error as PlaywrightError, Page, sync_playwright
 
@@ -23,6 +24,126 @@ LOGIN_URL = "https://y.qq.com/"
 AUTH_COOKIE_NAMES = {"qm_keyst", "qqmusic_key"}
 QRLoginMethod = Literal["qq", "wechat"]
 _DATA_PNG_RE = re.compile(r'data:image/png;base64,([A-Za-z0-9+/=]+)')
+_PROXY_ENV_KEYS = ("QQMUSIC_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+_NO_PROXY_ENV_KEYS = ("QQMUSIC_NO_PROXY", "NO_PROXY", "no_proxy")
+_CUSTOM_CA_ENV_KEYS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")
+_CERT_ERROR_TOKENS = (
+    "ERR_CERT_AUTHORITY_INVALID",
+    "ERR_CERT_COMMON_NAME_INVALID",
+    "ERR_CERT_DATE_INVALID",
+    "ERR_CERT_INVALID",
+)
+
+
+def parse_proxy_url(raw_url: str, *, bypass: str | None = None) -> dict[str, str] | None:
+    """Convert an HTTP/HTTPS/SOCKS proxy URL (including user:pass or socks5h://)
+    into Playwright's ProxySettings dict without ever exposing credentials in server.
+    """
+    value = raw_url.strip()
+    if not value or value.lower() in ("none", "direct"):
+        return None
+    if "://" not in value:
+        value = f"http://{value}"
+    parsed = urlsplit(value)
+    scheme = parsed.scheme.lower()
+    if scheme == "socks5h":
+        scheme = "socks5"
+    elif scheme == "socks4a":
+        scheme = "socks4"
+    if scheme not in ("http", "https", "socks5", "socks4"):
+        raise ValueError(f"unsupported proxy scheme: {parsed.scheme!r}")
+    if not parsed.hostname:
+        raise ValueError("proxy URL is missing a hostname")
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("proxy URL has an invalid port") from error
+    server = f"{scheme}://{host}:{port}" if port is not None else f"{scheme}://{host}"
+    settings: dict[str, str] = {"server": server}
+    if parsed.username is not None:
+        settings["username"] = unquote(parsed.username)
+    if parsed.password is not None:
+        settings["password"] = unquote(parsed.password)
+    if bypass:
+        cleaned_bypass = ",".join(item.strip() for item in bypass.split(",") if item.strip())
+        if cleaned_bypass:
+            settings["bypass"] = cleaned_bypass
+    return settings
+
+
+def resolve_proxy_settings(explicit_proxy: str | None = None) -> dict[str, str] | None:
+    """Resolve Playwright proxy settings from an explicit value or standard proxy env vars."""
+    bypass = next((os.environ.get(key, "").strip() for key in _NO_PROXY_ENV_KEYS if os.environ.get(key, "").strip()), None)
+    if explicit_proxy is not None:
+        return parse_proxy_url(explicit_proxy, bypass=bypass)
+    for key in _PROXY_ENV_KEYS:
+        raw = os.environ.get(key, "").strip()
+        if raw:
+            return parse_proxy_url(raw, bypass=bypass)
+    return None
+
+
+def proxy_display_server(proxy_settings: dict[str, str] | None) -> str | None:
+    """Return only scheme://host:port (never username or password) for diagnostics."""
+    return proxy_settings["server"] if proxy_settings else None
+
+
+def _ignore_https_errors_setting() -> bool | None:
+    raw = os.environ.get("QQMUSIC_IGNORE_HTTPS_ERRORS", "").strip().lower()
+    if raw in ("1", "true", "yes"):
+        return True
+    if raw in ("0", "false", "no"):
+        return False
+    return None
+
+
+def _has_custom_ca_env() -> bool:
+    return any(bool(os.environ.get(key, "").strip()) for key in _CUSTOM_CA_ENV_KEYS)
+
+
+def _is_cert_error(error: Exception) -> bool:
+    message = str(error)
+    return any(token in message for token in _CERT_ERROR_TOKENS)
+
+
+def _goto_with_proxy_ca_fallback(
+    browser: Browser,
+    context_kwargs: dict[str, Any],
+    *,
+    proxy_settings: dict[str, str] | None,
+) -> tuple[BrowserContext, Page]:
+    explicit_ignore = _ignore_https_errors_setting()
+    initial_ignore = bool(explicit_ignore) if explicit_ignore is not None else False
+    context = browser.new_context(ignore_https_errors=initial_ignore, **context_kwargs)
+    page = context.new_page()
+    try:
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+        return context, page
+    except PlaywrightError as error:
+        if (
+            not initial_ignore
+            and explicit_ignore is None
+            and proxy_settings is not None
+            and _has_custom_ca_env()
+            and _is_cert_error(error)
+        ):
+            context.close()
+            context = browser.new_context(ignore_https_errors=True, **context_kwargs)
+            page = context.new_page()
+            try:
+                page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+                return context, page
+            except Exception:
+                context.close()
+                raise
+        context.close()
+        if _is_cert_error(error) and proxy_settings is not None:
+            raise RuntimeError(
+                f"Proxy TLS certificate verification failed ({error.message.splitlines()[0]}). "
+                "If your cloud VM uses an HTTPS inspecting proxy, set QQMUSIC_IGNORE_HTTPS_ERRORS=1."
+            ) from error
+        raise
 
 
 def cookies_to_dict(cookies: list[dict[str, Any]]) -> dict[str, str]:
@@ -137,20 +258,33 @@ def find_installed_browser() -> str | None:
     return None
 
 
-def _chromium_launch_args(*, headless: bool) -> list[str]:
-    if not sys.platform.startswith("linux"):
-        return []
-    args = ["--disable-dev-shm-usage"]
-    in_container = Path("/.dockerenv").exists() or os.geteuid() == 0 if hasattr(os, "geteuid") else False
-    if headless or in_container:
-        args.append("--no-sandbox")
+def _chromium_launch_args(*, headless: bool, has_proxy: bool = False) -> list[str]:
+    args: list[str] = []
+    if has_proxy:
+        # Prevent HTTP/3 QUIC UDP traffic from bypassing or failing on TCP-only HTTP egress proxies.
+        args.append("--disable-quic")
+    if sys.platform.startswith("linux"):
+        args.append("--disable-dev-shm-usage")
+        in_container = Path("/.dockerenv").exists() or os.geteuid() == 0 if hasattr(os, "geteuid") else False
+        if headless or in_container:
+            args.append("--no-sandbox")
     return args
 
 
-def _launch_browser(playwright: Any, *, headless: bool) -> Browser:
+def _launch_browser(
+    playwright: Any,
+    *,
+    headless: bool,
+    proxy: dict[str, str] | None = None,
+) -> Browser:
     errors: list[str] = []
-    launch_args = _chromium_launch_args(headless=headless)
-    extra: dict[str, Any] = {"args": launch_args} if launch_args else {}
+    proxy_settings = proxy if proxy is not None else resolve_proxy_settings()
+    launch_args = _chromium_launch_args(headless=headless, has_proxy=proxy_settings is not None)
+    extra: dict[str, Any] = {}
+    if launch_args:
+        extra["args"] = launch_args
+    if proxy_settings is not None:
+        extra["proxy"] = proxy_settings
 
     override = os.environ.get("QQMUSIC_BROWSER_PATH", "").strip()
     if override:
@@ -203,16 +337,21 @@ def _launch_headless_browser(playwright: Any) -> Browser:
 def capture_qqmusic_cookie(
     timeout_seconds: int = 300,
     *,
-    browser_launcher: Callable[[Any], Browser] = _launch_installed_browser,
+    browser_launcher: Callable[[Any], Browser] | None = None,
+    proxy: str | None = None,
 ) -> str:
     if not 30 <= timeout_seconds <= 1800:
         raise ValueError("login timeout must be between 30 and 1800 seconds")
+    proxy_settings = resolve_proxy_settings(proxy)
+    launcher = browser_launcher or (lambda pw: _launch_browser(pw, headless=False, proxy=proxy_settings))
     with sync_playwright() as playwright:
-        browser = browser_launcher(playwright)
-        context = browser.new_context()
+        browser = launcher(playwright)
+        context_kwargs: dict[str, Any] = {}
+        if proxy_settings is not None:
+            context_kwargs["proxy"] = proxy_settings
+        context: BrowserContext | None = None
         try:
-            page = context.new_page()
-            page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            context, _ = _goto_with_proxy_ca_fallback(browser, context_kwargs, proxy_settings=proxy_settings)
             print("请在打开的浏览器窗口中登录 QQ 音乐；检测到登录后会自动继续。", file=sys.stderr)
             deadline = time.monotonic() + timeout_seconds
             while time.monotonic() < deadline:
@@ -225,7 +364,8 @@ def capture_qqmusic_cookie(
                 time.sleep(1)
             raise TimeoutError(f"QQ Music login was not detected within {timeout_seconds} seconds")
         finally:
-            context.close()
+            if context is not None:
+                context.close()
             browser.close()
 
 
@@ -399,7 +539,8 @@ class HeadlessQRLoginSession:
         timeout_seconds: int = 180,
         qr_path: Path,
         on_cookie: Callable[[str], dict[str, Any]],
-        browser_launcher: Callable[[Any], Browser] = _launch_headless_browser,
+        browser_launcher: Callable[[Any], Browser] | None = None,
+        proxy: str | None = None,
     ) -> None:
         if method not in ("qq", "wechat"):
             raise ValueError("method must be 'qq' or 'wechat'")
@@ -409,8 +550,11 @@ class HeadlessQRLoginSession:
         self.method: QRLoginMethod = method
         self.timeout_seconds = timeout_seconds
         self.qr_path = qr_path
+        self._proxy_settings = resolve_proxy_settings(proxy)
         self._on_cookie = on_cookie
-        self._browser_launcher = browser_launcher
+        self._browser_launcher = browser_launcher or (
+            lambda pw: _launch_browser(pw, headless=True, proxy=self._proxy_settings)
+        )
 
         self._lock = threading.Lock()
         self._qr_ready = threading.Event()
@@ -472,10 +616,16 @@ class HeadlessQRLoginSession:
         try:
             with sync_playwright() as playwright:
                 browser = self._browser_launcher(playwright)
-                context = browser.new_context(viewport={"width": 1280, "height": 900})
+                context_kwargs: dict[str, Any] = {"viewport": {"width": 1280, "height": 900}}
+                if self._proxy_settings is not None:
+                    context_kwargs["proxy"] = self._proxy_settings
+                context: BrowserContext | None = None
                 try:
-                    page = context.new_page()
-                    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+                    context, page = _goto_with_proxy_ca_fallback(
+                        browser,
+                        context_kwargs,
+                        proxy_settings=self._proxy_settings,
+                    )
                     login_btn = page.locator("a.top_login__link").first
                     login_btn.wait_for(state="visible", timeout=15_000)
                     login_btn.click(timeout=10_000)
@@ -520,10 +670,11 @@ class HeadlessQRLoginSession:
                     else:
                         self._set_state("expired", error=f"QR code expired after {self.timeout_seconds} seconds")
                 finally:
-                    try:
-                        context.close()
-                    except Exception:
-                        pass
+                    if context is not None:
+                        try:
+                            context.close()
+                        except Exception:
+                            pass
                     try:
                         browser.close()
                     except Exception:

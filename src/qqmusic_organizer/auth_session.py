@@ -6,7 +6,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .browser_auth import HeadlessQRLoginSession, QRLoginMethod, find_installed_browser, is_headless_environment
+from .browser_auth import (
+    HeadlessQRLoginSession,
+    QRLoginMethod,
+    find_installed_browser,
+    is_headless_environment,
+    proxy_display_server,
+    resolve_proxy_settings,
+)
 from .qqmusic import AuthenticationError, QQMusicClient, parse_cookie
 from .session_cache import default_session_path, delete_cookie, detect_session_backend, load_cookie, save_cookie
 from .storage import Storage, default_data_dir
@@ -192,6 +199,7 @@ class SessionManager:
         *,
         method: QRLoginMethod = "qq",
         timeout_seconds: int = 180,
+        proxy: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         if self._active_qr is not None:
             self._active_qr.cancel()
@@ -201,12 +209,15 @@ class SessionManager:
         qr_dir.mkdir(parents=True, exist_ok=True)
         qr_path = qr_dir / f"login-{int(time.time())}.png"
 
-        session = self._qr_session_factory(
-            method=method,
-            timeout_seconds=timeout_seconds,
-            qr_path=qr_path,
-            on_cookie=lambda raw: self._validate_and_activate_sync(raw, persist=True),
-        )
+        session_kwargs: dict[str, Any] = {
+            "method": method,
+            "timeout_seconds": timeout_seconds,
+            "qr_path": qr_path,
+            "on_cookie": lambda raw: self._validate_and_activate_sync(raw, persist=True),
+        }
+        if proxy is not None:
+            session_kwargs["proxy"] = proxy
+        session = self._qr_session_factory(**session_kwargs)
         self._active_qr = session
         state, png_bytes = await asyncio.to_thread(session.start)
         remaining = max(0, int(state.expires_at - time.monotonic()))
@@ -216,6 +227,7 @@ class SessionManager:
             "status": state.status,
             "qr_image_path": state.qr_image_path,
             "qr_mime_type": state.qr_mime_type,
+            "proxy": proxy_display_server(resolve_proxy_settings(proxy)),
             "expires_in_seconds": remaining,
             "instructions": (
                 f"Show the attached {state.method.upper()} QR code image (or file at {state.qr_image_path}) "
@@ -272,6 +284,10 @@ class SessionManager:
     def unauthenticated_status(self, storage: Storage, *, reason: str | None = None) -> dict[str, Any]:
         capability = storage.write_capability()
         qr_state = self._active_qr.status() if self._active_qr is not None else None
+        try:
+            proxy_info = proxy_display_server(resolve_proxy_settings())
+        except ValueError:
+            proxy_info = "invalid"
         return {
             "authenticated": False,
             "login_required": True,
@@ -284,6 +300,7 @@ class SessionManager:
             "write_capability_detail": capability.get("detail"),
             "headless": is_headless_environment(),
             "browser_detected": find_installed_browser() is not None,
+            "proxy": proxy_info,
             "session_backend": detect_session_backend(self.cache_path),
             "qr_login_active": bool(qr_state and qr_state.status == "waiting_for_scan"),
             "qr_login_id": qr_state.login_id if (qr_state and qr_state.status == "waiting_for_scan") else None,

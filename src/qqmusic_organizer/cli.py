@@ -19,7 +19,7 @@ from typing import Any
 import uvicorn
 
 from .auth_session import SessionManager, read_env_cookie
-from .browser_auth import HeadlessQRLoginSession, is_headless_environment
+from .browser_auth import HeadlessQRLoginSession, is_headless_environment, proxy_display_server, resolve_proxy_settings
 from .organizer import Organizer
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError, parse_cookie
 from .server import build_mcp
@@ -51,10 +51,10 @@ class BearerAuth:
         await self.app(scope, receive, send)
 
 
-def _capture_login_cookie(timeout: int) -> str:
+def _capture_login_cookie(timeout: int, *, proxy: str | None = None) -> str:
     from .browser_auth import capture_qqmusic_cookie
 
-    return capture_qqmusic_cookie(timeout)
+    return capture_qqmusic_cookie(timeout, proxy=proxy)
 
 
 def _validate_session(raw_cookie: str) -> int:
@@ -326,6 +326,7 @@ def _login_via_headless_qr(
     method: str,
     timeout: int,
     qr_out: str | None,
+    proxy: str | None = None,
 ) -> int:
     qr_path = Path(qr_out).expanduser().resolve() if qr_out else (default_data_dir() / "qr" / "login-qr.png")
     captured: dict[str, Any] = {}
@@ -342,6 +343,7 @@ def _login_via_headless_qr(
         timeout_seconds=min(max(timeout, 30), 600),
         qr_path=qr_path,
         on_cookie=on_cookie,
+        proxy=proxy,
     )
     try:
         state, _ = session.start()
@@ -379,6 +381,7 @@ def login(args: argparse.Namespace) -> int:
     qr_mode = bool(getattr(args, "qr", False))
     qr_method = str(getattr(args, "method", "qq"))
     qr_out = getattr(args, "qr_out", None)
+    proxy = getattr(args, "proxy", None)
     explicit_auth = manual_cookie or cookie_stdin or cookie_env or qr_mode
 
     if not args.force and not explicit_auth:
@@ -405,6 +408,7 @@ def login(args: argparse.Namespace) -> int:
             method=qr_method,
             timeout=args.login_timeout,
             qr_out=qr_out,
+            proxy=proxy,
         )
 
     try:
@@ -418,7 +422,7 @@ def login(args: argparse.Namespace) -> int:
         elif manual_cookie:
             raw_cookie = getpass.getpass("Paste QQ Music Cookie (hidden): ").strip()
         else:
-            raw_cookie = _capture_login_cookie(args.login_timeout)
+            raw_cookie = _capture_login_cookie(args.login_timeout, proxy=proxy) if proxy is not None else _capture_login_cookie(args.login_timeout)
         parse_cookie(raw_cookie)
         playlist_count = _validate_session(raw_cookie)
         save_cookie(cache_path, raw_cookie)
@@ -505,10 +509,15 @@ def doctor(args: argparse.Namespace) -> int:
     platform = _platform_name()
     platform_supported = platform in ("windows", "macos", "linux")
     headless = is_headless_environment()
+    try:
+        proxy_info = proxy_display_server(resolve_proxy_settings())
+    except ValueError:
+        proxy_info = "invalid"
     report = {
         "platform": platform,
         "platform_supported": platform_supported,
         "headless": headless,
+        "proxy": proxy_info,
         "data_dir": str(default_data_dir()),
         "session_backend": detect_session_backend(cache_path),
         "cookie_env_set": env_cookie is not None,
@@ -569,6 +578,7 @@ def setup(args: argparse.Namespace) -> int:
                 qr=bool(getattr(args, "qr", False)),
                 method=str(getattr(args, "method", "qq")),
                 qr_out=getattr(args, "qr_out", None),
+                proxy=getattr(args, "proxy", None),
             )
         )
         if login_result:
@@ -620,6 +630,7 @@ def make_parser() -> argparse.ArgumentParser:
     login_parser.add_argument("--qr", action="store_true", help="headless QR-code login (ideal for cloud VMs and SSH)")
     login_parser.add_argument("--method", choices=["qq", "wechat"], default="qq", help="QR login method for --qr")
     login_parser.add_argument("--qr-out", default=None, help="output PNG path for --qr mode")
+    login_parser.add_argument("--proxy", default=None, help="explicit proxy URL (defaults to QQMUSIC_PROXY/HTTPS_PROXY/HTTP_PROXY/ALL_PROXY)")
     login_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden terminal prompt")
     login_parser.add_argument("--cookie-stdin", action="store_true", help="read Cookie from stdin pipe (non-interactive)")
     login_parser.add_argument("--cookie-env", action="store_true", help="import Cookie from QQMUSIC_COOKIE or QQMUSIC_COOKIE_FILE")
@@ -641,6 +652,7 @@ def make_parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("--qr", action="store_true", help="use headless QR login during setup")
     setup_parser.add_argument("--method", choices=["qq", "wechat"], default="qq")
     setup_parser.add_argument("--qr-out", default=None)
+    setup_parser.add_argument("--proxy", default=None, help="explicit proxy URL for browser login")
     setup_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden prompt (for headless Linux)")
     setup_parser.add_argument("--cookie-stdin", action="store_true", help="read Cookie from stdin pipe")
     setup_parser.add_argument("--cookie-env", action="store_true", help="import Cookie from QQMUSIC_COOKIE / QQMUSIC_COOKIE_FILE")

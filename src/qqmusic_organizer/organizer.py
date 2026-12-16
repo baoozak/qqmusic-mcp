@@ -51,10 +51,12 @@ class Organizer:
         self,
         method: QRLoginMethod = "qq",
         timeout_seconds: int = 180,
+        proxy: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         return await self._require_session_manager().start_qr_login(
             method=method,
             timeout_seconds=timeout_seconds,
+            proxy=proxy,
         )
 
     async def check_qr_login(self, login_id: str | None = None, wait_seconds: int = 20) -> dict[str, Any]:
