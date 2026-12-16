@@ -6,19 +6,13 @@
 2. **Meta Muse / Muse Code 识别规范**（根级 `plugin.json` / `mcp.json`、[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json)、[`AGENTS.md`](AGENTS.md)、标准 `skills/*/SKILL.md` 及 Streamable HTTP 远端 MCP 连接器配置）。
 3. **xAI Grok Bot / Grok Build 识别规范**（[`.grok-plugin/plugin.json`](.grok-plugin/plugin.json)、[`.mcp.json`](.mcp.json)、`skills/*/SKILL.md`、`commands/*.md`、`agents/*.md` 及 Marketplace 索引模板）。
 
-> **运行前提**：`qqmusic-mcp` 后端现已支持 **Windows 10/11、macOS 与 Linux** 三端运行（Windows DPAPI / macOS Keychain / Linux Secret Service 或 `0o600` AES-256-GCM 加密保存登录态，Cookie 绝不经过第三方服务器）。接入前请先在本机完成安装和登录：
+> **运行前提**：`qqmusic-mcp` 后端支持 **Windows 10/11、macOS、Linux 及无桌面云电脑（Grok Bot / ChatGPT Dots / Meta Muse VM）**。即使尚未登录，`qqmusic-mcp stdio` 也能正常启动；云电脑中可直接在对话里调用 `qqmusic_login_qr_start` 生成 QQ/微信扫码二维码图片扫码登录，或配置 `QQMUSIC_COOKIE` 环境变量。
 >
 > ```bash
-> # macOS / Linux（本地仓库直接安装，或从 Release 安装）
-> bash install.sh --local
-> qqmusic-mcp login              # 无桌面 Linux 可改用：qqmusic-mcp login --manual-cookie
-> qqmusic-mcp doctor
-> ```
->
-> ```powershell
-> # Windows (PowerShell)
-> qqmusic-mcp login
-> qqmusic-mcp doctor
+> # macOS / Linux / 云电脑（先安装，稍后在对话内扫码登录）
+> bash install.sh --local --skip-login
+> # 若云电脑尚未安装 Chromium，再补装无头浏览器：
+> qqmusic-mcp install-browser
 > ```
 
 ---
@@ -39,7 +33,9 @@ qqmusic-plugin/
 │   ├── logo.svg                        # 矢量方形底板 Logo
 │   └── logo.png                        # 512x512 方形底板 PNG Logo（满足 ChatGPT & Grok 审核要求）
 ├── skills/
-│   ├── qqmusic-library-organizer/      # "我喜欢" 全量 / 增量整理工作流 + 34 工具完整参考
+│   ├── qqmusic-cloud-login/            # 云电脑（Grok Bot / Dots / Muse）无头二维码扫码 & Cookie 登录
+│   │   └── SKILL.md
+│   ├── qqmusic-library-organizer/      # "我喜欢" 全量 / 增量整理工作流 + 38 工具完整参考
 │   │   ├── SKILL.md
 │   │   └── references/tools-reference.md
 │   ├── qqmusic-library-audit/          # 只读音乐库体检（重复 / 同名不同版本 / 空歌单 / 未整理）
@@ -49,6 +45,7 @@ qqmusic-plugin/
 │   └── qqmusic-discovery-search/       # 搜索歌曲、单曲元数据、歌词与加入自建歌单
 │       └── SKILL.md
 ├── commands/                           # Grok Build / 兼容客户端斜杠命令
+│   ├── qqmusic-login.md
 │   ├── qqmusic-status.md
 │   ├── qqmusic-audit.md
 │   ├── qqmusic-organize.md
@@ -64,6 +61,23 @@ qqmusic-plugin/
     ├── validate_plugin.py              # 自动化校验脚本（Schema + 34 个 MCP 工具一致性校验）
     └── package_plugin.py               # 打包脚本（支持 strict ChatGPT ZIP / 通用多端 ZIP / 远端 HTTPS 模式）
 ```
+
+---
+
+## 云电脑登录指南（Grok Bot / ChatGPT Dots / Meta Muse）
+
+在这些平台的云端 Linux VM 上安装完插件后，**不需要本地桌面窗口**，MCP 服务会先以未登录态正常启动，随后支持 3 种登录方式：
+
+1. **对话内无头扫码登录（最推荐）**：
+   - 直接对 Bot 说：“帮我登录 QQ 音乐（用 QQ 或微信扫码）”，或发送 `/qqmusic-login`。
+   - Bot 会调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")`，在云电脑内用无头 Chromium 获取官方二维码 PNG（同时返回内联图片与本地文件路径 `qr_image_path`），直接发到聊天框。
+   - 你用手机 QQ / 微信扫一扫确认，Bot 调用 `qqmusic_login_qr_status` 完成校验并自动加密保存会话、实时热加载，**无需重启 MCP**。
+   - 若云电脑尚未装浏览器，先让 Bot 执行一次 `qqmusic-mcp install-browser`。
+2. **云电脑环境变量 / Secret 注入（免浏览器）**：
+   - 在云电脑的 Secrets / Environment Variables 中设置 `QQMUSIC_COOKIE`（或把 Cookie 写入私有文件并设置 `QQMUSIC_COOKIE_FILE`），MCP 会在下次调用自动加载。
+3. **非交互终端管道 / 对话直接导入**：
+   - 终端：`printf '%s' "$COOKIE" | qqmusic-mcp login --cookie-stdin` 或 `qqmusic-mcp login --cookie-env`
+   - 私聊：提供 Cookie 后由 Bot 调用 `qqmusic_login_with_cookie` 加密保存（绝不回显或写入日志）。
 
 ---
 

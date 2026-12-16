@@ -18,6 +18,8 @@ from typing import Any
 
 import uvicorn
 
+from .auth_session import SessionManager, read_env_cookie
+from .browser_auth import HeadlessQRLoginSession, is_headless_environment
 from .organizer import Organizer
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError, parse_cookie
 from .server import build_mcp
@@ -80,39 +82,18 @@ def _platform_name() -> str:
     return sys.platform
 
 
-def _create_organizer(args: argparse.Namespace) -> tuple[Organizer, QQMusicClient]:
-    cache_path = _session_cache_path()
-    raw_cookie: str | None = None
-    if not args.manual_cookie:
-        try:
-            raw_cookie = load_cookie(cache_path)
-        except (OSError, UnicodeDecodeError, RuntimeError, ValueError):
-            delete_cookie(cache_path)
-    if args.manual_cookie:
-        raw_cookie = getpass.getpass("Paste QQ Music Cookie (hidden, memory only): ").strip()
-    elif raw_cookie is None:
-        try:
-            raw_cookie = _capture_login_cookie(args.login_timeout)
-        except (RuntimeError, TimeoutError, ValueError) as error:
-            raise StartupError(f"Automatic QQ Music login failed: {error}") from error
-        save_cookie(cache_path, raw_cookie)
-    try:
-        parse_cookie(raw_cookie)
-    except ValueError as error:
-        raise StartupError(f"Invalid Cookie: {error}") from error
-    client = QQMusicClient(raw_cookie)
-    if not args.manual_cookie and cache_path.exists():
-        try:
-            asyncio.run(client.list_created_playlists())
-        except AuthenticationError:
-            asyncio.run(client.close())
-            delete_cookie(cache_path)
-            raw_cookie = _capture_login_cookie(args.login_timeout)
-            save_cookie(cache_path, raw_cookie)
-            client = QQMusicClient(raw_cookie)
+def _create_organizer(args: argparse.Namespace) -> tuple[Organizer, SessionManager]:
     storage = Storage()
     storage.start_session()
-    return Organizer(client, storage), client
+    session_manager = SessionManager(data_dir=storage.root, cache_path=_session_cache_path())
+    if getattr(args, "manual_cookie", False):
+        raw_cookie = getpass.getpass("Paste QQ Music Cookie (hidden, memory only): ").strip()
+        try:
+            parse_cookie(raw_cookie)
+            asyncio.run(session_manager.login_with_cookie(raw_cookie, persist=False))
+        except (AuthenticationError, QQMusicError, ValueError) as error:
+            raise StartupError(f"Invalid Cookie: {error}") from error
+    return Organizer(None, storage, session_manager=session_manager), session_manager
 
 
 def serve(args: argparse.Namespace) -> int:
@@ -122,7 +103,7 @@ def serve(args: argparse.Namespace) -> int:
         print("Generate one with: qqmusic-mcp token", file=sys.stderr)
         return 2
     try:
-        organizer, client = _create_organizer(args)
+        organizer, session_manager = _create_organizer(args)
     except StartupError as error:
         print(error, file=sys.stderr)
         return 2
@@ -132,20 +113,20 @@ def serve(args: argparse.Namespace) -> int:
     try:
         uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
     finally:
-        asyncio.run(client.close())
+        asyncio.run(session_manager.close())
     return 0
 
 
 def stdio(args: argparse.Namespace) -> int:
     try:
-        organizer, client = _create_organizer(args)
+        organizer, session_manager = _create_organizer(args)
     except StartupError as error:
         print(error, file=sys.stderr)
         return 2
     try:
         build_mcp(organizer).run(transport="stdio")
     finally:
-        asyncio.run(client.close())
+        asyncio.run(session_manager.close())
     return 0
 
 
@@ -339,10 +320,68 @@ def logout(_: argparse.Namespace) -> int:
     return 0
 
 
+def _login_via_headless_qr(
+    *,
+    cache_path: Path,
+    method: str,
+    timeout: int,
+    qr_out: str | None,
+) -> int:
+    qr_path = Path(qr_out).expanduser().resolve() if qr_out else (default_data_dir() / "qr" / "login-qr.png")
+    captured: dict[str, Any] = {}
+
+    def on_cookie(raw_cookie: str) -> dict[str, Any]:
+        parse_cookie(raw_cookie)
+        playlist_count = _validate_session(raw_cookie)
+        save_cookie(cache_path, raw_cookie)
+        captured["playlist_count"] = playlist_count
+        return {"authenticated": True, "playlist_count": playlist_count}
+
+    session = HeadlessQRLoginSession(
+        method="wechat" if method == "wechat" else "qq",
+        timeout_seconds=min(max(timeout, 30), 600),
+        qr_path=qr_path,
+        on_cookie=on_cookie,
+    )
+    try:
+        state, _ = session.start()
+        print(
+            json.dumps(
+                {
+                    "status": state.status,
+                    "method": state.method,
+                    "qr_image_path": state.qr_image_path,
+                    "message": f"Scan the {state.method.upper()} QR code image at {state.qr_image_path} with your phone.",
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
+        final = session.wait(wait_seconds=float(session.timeout_seconds + 5))
+    except (AuthenticationError, OSError, QQMusicError, RuntimeError, TimeoutError, ValueError) as error:
+        session.cancel()
+        print(f"QQ Music QR login failed: {error}", file=sys.stderr)
+        return 2
+
+    if final.status != "authenticated":
+        print(f"QQ Music QR login did not complete ({final.status}): {final.error or ''}".strip(), file=sys.stderr)
+        return 2
+    backend = detect_session_backend(cache_path)
+    print(f"QQ Music login saved securely ({backend}). Accessible playlists: {captured.get('playlist_count', 0)}.")
+    return 0
+
+
 def login(args: argparse.Namespace) -> int:
     cache_path = _session_cache_path()
     manual_cookie = bool(getattr(args, "manual_cookie", False))
-    if not args.force and not manual_cookie:
+    cookie_stdin = bool(getattr(args, "cookie_stdin", False))
+    cookie_env = bool(getattr(args, "cookie_env", False))
+    qr_mode = bool(getattr(args, "qr", False))
+    qr_method = str(getattr(args, "method", "qq"))
+    qr_out = getattr(args, "qr_out", None)
+    explicit_auth = manual_cookie or cookie_stdin or cookie_env or qr_mode
+
+    if not args.force and not explicit_auth:
         try:
             cached = load_cookie(cache_path)
             if cached is not None:
@@ -359,8 +398,24 @@ def login(args: argparse.Namespace) -> int:
             return 2
     else:
         delete_cookie(cache_path)
+
+    if qr_mode or (not explicit_auth and is_headless_environment() and _capture_login_cookie.__module__ == __name__):
+        return _login_via_headless_qr(
+            cache_path=cache_path,
+            method=qr_method,
+            timeout=args.login_timeout,
+            qr_out=qr_out,
+        )
+
     try:
-        if manual_cookie:
+        if cookie_env:
+            env_pair = read_env_cookie()
+            if env_pair is None:
+                raise ValueError("QQMUSIC_COOKIE or QQMUSIC_COOKIE_FILE is not set")
+            raw_cookie = env_pair[0]
+        elif cookie_stdin:
+            raw_cookie = sys.stdin.read().strip()
+        elif manual_cookie:
             raw_cookie = getpass.getpass("Paste QQ Music Cookie (hidden): ").strip()
         else:
             raw_cookie = _capture_login_cookie(args.login_timeout)
@@ -373,6 +428,14 @@ def login(args: argparse.Namespace) -> int:
     backend = detect_session_backend(cache_path)
     print(f"QQ Music login saved securely ({backend}). Accessible playlists: {playlist_count}.")
     return 0
+
+
+def install_browser(args: argparse.Namespace) -> int:
+    cmd = [sys.executable, "-m", "playwright", "install", "chromium"]
+    if getattr(args, "with_deps", False) and sys.platform.startswith("linux"):
+        cmd.insert(-1, "--with-deps")
+    result = subprocess.run(cmd, check=False)
+    return int(result.returncode)
 
 
 def _installed_browser() -> str | None:
@@ -423,8 +486,9 @@ def doctor(args: argparse.Namespace) -> int:
     browser = _installed_browser()
     cache_path = _session_cache_path()
     session = "missing"
+    env_cookie = read_env_cookie()
     try:
-        raw_cookie = load_cookie(cache_path)
+        raw_cookie = env_cookie[0] if env_cookie else load_cookie(cache_path)
         if raw_cookie is not None:
             parse_cookie(raw_cookie)
             _validate_session(raw_cookie)
@@ -440,11 +504,14 @@ def doctor(args: argparse.Namespace) -> int:
 
     platform = _platform_name()
     platform_supported = platform in ("windows", "macos", "linux")
+    headless = is_headless_environment()
     report = {
         "platform": platform,
         "platform_supported": platform_supported,
+        "headless": headless,
         "data_dir": str(default_data_dir()),
         "session_backend": detect_session_backend(cache_path),
+        "cookie_env_set": env_cookie is not None,
         "command": str(command_path) if command_ready else None,
         "browser": browser,
         "session": session,
@@ -491,15 +558,21 @@ def install(args: argparse.Namespace) -> int:
 
 
 def setup(args: argparse.Namespace) -> int:
-    login_result = login(
-        argparse.Namespace(
-            login_timeout=args.login_timeout,
-            force=args.force_login,
-            manual_cookie=bool(getattr(args, "manual_cookie", False)),
+    if not getattr(args, "skip_login", False):
+        login_result = login(
+            argparse.Namespace(
+                login_timeout=args.login_timeout,
+                force=args.force_login,
+                manual_cookie=bool(getattr(args, "manual_cookie", False)),
+                cookie_stdin=bool(getattr(args, "cookie_stdin", False)),
+                cookie_env=bool(getattr(args, "cookie_env", False)),
+                qr=bool(getattr(args, "qr", False)),
+                method=str(getattr(args, "method", "qq")),
+                qr_out=getattr(args, "qr_out", None),
+            )
         )
-    )
-    if login_result:
-        return login_result
+        if login_result:
+            return login_result
     install_result = install(argparse.Namespace(client=args.client))
     if install_result:
         return install_result
@@ -544,8 +617,16 @@ def make_parser() -> argparse.ArgumentParser:
     login_parser = subparsers.add_parser("login", help="log in before starting an MCP client")
     login_parser.add_argument("--login-timeout", type=int, default=600)
     login_parser.add_argument("--force", action="store_true", help="replace an existing saved login")
-    login_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden prompt (for headless Linux)")
+    login_parser.add_argument("--qr", action="store_true", help="headless QR-code login (ideal for cloud VMs and SSH)")
+    login_parser.add_argument("--method", choices=["qq", "wechat"], default="qq", help="QR login method for --qr")
+    login_parser.add_argument("--qr-out", default=None, help="output PNG path for --qr mode")
+    login_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden terminal prompt")
+    login_parser.add_argument("--cookie-stdin", action="store_true", help="read Cookie from stdin pipe (non-interactive)")
+    login_parser.add_argument("--cookie-env", action="store_true", help="import Cookie from QQMUSIC_COOKIE or QQMUSIC_COOKIE_FILE")
     login_parser.set_defaults(func=login)
+    browser_parser = subparsers.add_parser("install-browser", help="install Playwright Chromium for headless QR login")
+    browser_parser.add_argument("--with-deps", action="store_true", help="also install Linux OS browser dependencies")
+    browser_parser.set_defaults(func=install_browser)
     install_parser = subparsers.add_parser("install", help="register this MCP with a client")
     install_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     install_parser.set_defaults(func=install)
@@ -556,7 +637,13 @@ def make_parser() -> argparse.ArgumentParser:
     setup_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     setup_parser.add_argument("--login-timeout", type=int, default=600)
     setup_parser.add_argument("--force-login", action="store_true")
+    setup_parser.add_argument("--skip-login", action="store_true", help="skip login during setup and log in later via chat QR")
+    setup_parser.add_argument("--qr", action="store_true", help="use headless QR login during setup")
+    setup_parser.add_argument("--method", choices=["qq", "wechat"], default="qq")
+    setup_parser.add_argument("--qr-out", default=None)
     setup_parser.add_argument("--manual-cookie", action="store_true", help="paste Cookie via hidden prompt (for headless Linux)")
+    setup_parser.add_argument("--cookie-stdin", action="store_true", help="read Cookie from stdin pipe")
+    setup_parser.add_argument("--cookie-env", action="store_true", help="import Cookie from QQMUSIC_COOKIE / QQMUSIC_COOKIE_FILE")
     setup_parser.set_defaults(func=setup)
     doctor_parser = subparsers.add_parser("doctor", help="check the local installation and login")
     doctor_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")

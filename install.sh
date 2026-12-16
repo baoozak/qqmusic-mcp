@@ -8,6 +8,7 @@ ALLOWED_CLIENTS=("codex" "claude" "cursor" "vscode" "muse" "grok")
 LOCAL_MODE=0
 CLIENT="${QQMUSIC_MCP_CLIENT:-}"
 MANUAL_COOKIE=0
+SKIP_LOGIN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,12 +24,18 @@ while [[ $# -gt 0 ]]; do
       MANUAL_COOKIE=1
       shift
       ;;
+    --skip-login)
+      SKIP_LOGIN=1
+      shift
+      ;;
     -h|--help)
       cat <<'EOF'
-Usage: install.sh [--local] [--client <codex|claude|cursor|vscode|muse|grok>] [--manual-cookie]
+Usage: install.sh [--local] [--client <codex|claude|cursor|vscode|muse|grok>] [--manual-cookie] [--skip-login]
 
 Installs qqmusic-mcp on macOS or Linux via uv, verifies SHA-256 on GitHub Releases
 (or installs from the local checkout with --local), and runs 'qqmusic-mcp setup'.
+On headless cloud VMs (Grok Bot, ChatGPT Dots, Meta Muse), pass --skip-login and
+log in directly in chat via qqmusic_login_qr_start or QQMUSIC_COOKIE.
 EOF
       exit 0
       ;;
@@ -175,14 +182,28 @@ if [[ "$VALID" -ne 1 ]]; then
   exit 1
 fi
 
+if [[ "$SKIP_LOGIN" -eq 0 && "$MANUAL_COOKIE" -eq 0 && "$OS_NAME" == "Linux" && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" && ! -t 0 ]]; then
+  echo "Headless cloud VM detected; skipping interactive login during install."
+  echo "Log in later inside chat using qqmusic_login_qr_start, or set QQMUSIC_COOKIE."
+  SKIP_LOGIN=1
+fi
+
 SETUP_ARGS=("setup" "--client" "$CLIENT" "--login-timeout" "600")
 if [[ "$MANUAL_COOKIE" -eq 1 ]]; then
   SETUP_ARGS+=("--manual-cookie")
 fi
+if [[ "$SKIP_LOGIN" -eq 1 ]]; then
+  SETUP_ARGS+=("--skip-login")
+fi
 
-echo "Opening QQ Music login and configuring ${CLIENT}..."
-"${TOOL_BIN}/qqmusic-mcp" "${SETUP_ARGS[@]}"
-echo "qqmusic-mcp is ready."
+echo "Configuring qqmusic-mcp for ${CLIENT}..."
+if [[ "$SKIP_LOGIN" -eq 1 ]]; then
+  "${TOOL_BIN}/qqmusic-mcp" install --client "$CLIENT"
+  echo "qqmusic-mcp is installed. Start your MCP client and call qqmusic_login_qr_start (or set QQMUSIC_COOKIE) to log in."
+else
+  "${TOOL_BIN}/qqmusic-mcp" "${SETUP_ARGS[@]}"
+  echo "qqmusic-mcp is ready."
+fi
 if [[ ":${PATH}:" != *":${TOOL_BIN}:"* ]]; then
   echo "Add ${TOOL_BIN} to your shell profile PATH (e.g., ~/.zshrc or ~/.bashrc)."
 fi

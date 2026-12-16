@@ -1,4 +1,4 @@
-# QQ Music MCP — Complete 34-Tool Reference
+# QQ Music MCP — Complete 38-Tool Reference
 
 Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`, and `qqmusic.py` (`qqmusic-mcp` v1.1.0).
 
@@ -9,7 +9,16 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 - `remote_add`: `readOnlyHint=false, destructiveHint=false, idempotentHint=false` (remote QQ Music additive writes; requires write probe)
 - `remote_delete`: `readOnlyHint=false, destructiveHint=true, idempotentHint=false` (remote QQ Music removals/deletions; requires explicit user confirmation)
 
-## 1. General Playlist Operations (7 tools)
+## 1. Authentication & Cloud VM Session (4 tools)
+
+| Tool | Annotation | Parameters | Notes & Constraints |
+| :--- | :--- | :--- | :--- |
+| `qqmusic_login_qr_start` | `local_change` | `method: "qq" \| "wechat" = "qq"`, `timeout_seconds: int = 180` | Starts headless Chromium QR login on a cloud VM or local host (timeout 30–600s); saves QR PNG to `qr_image_path` and returns metadata (`TextContent`) + inline QR PNG (`ImageContent`). |
+| `qqmusic_login_qr_status` | `read_only` | `login_id: str \| null = null`, `wait_seconds: int = 20` | Waits `0..60` seconds for phone scan completion; validates, saves encrypted session, deletes temp QR PNG, and hot-activates the running MCP server without restart. |
+| `qqmusic_login_with_cookie` | `local_change` | `cookie: str`, `persist: bool = true` | Validates a QQ Music Cookie, optionally stores it encrypted, and hot-activates the session. Never echoes or logs the raw Cookie. |
+| `qqmusic_logout` | `local_change` | none | Cancels any pending QR login, removes the encrypted session cache, and clears the in-memory session. |
+
+## 2. General Playlist Operations (7 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
@@ -21,7 +30,7 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 | `qqmusic_remove_songs` | `remote_delete` | `directory_id: int`, `songs: list[SongRecord]` | 1–20 unique songs with numeric `song_id`. Refuses `201`. Verifies via read-back. |
 | `qqmusic_delete_playlist` | `remote_delete` | `directory_id: int` | Refuses `201` and non-empty playlists. Verifies deletion via second read. |
 
-## 2. Library Analysis (5 tools)
+## 3. Library Analysis (5 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
@@ -31,7 +40,7 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 | `qqmusic_find_unorganized_songs` | `read_only` | none | Lists full `SongRecord` objects from `201` absent from all custom playlists. |
 | `qqmusic_compare_playlists` | `read_only` | `left_directory_id: int`, `right_directory_id: int` | Returns `intersection_count`, `only_left`, and `only_right`. |
 
-## 3. Smart Playlists & Transformations (5 tools)
+## 4. Smart Playlists & Transformations (5 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
@@ -41,7 +50,7 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 | `qqmusic_merge_playlists` | `remote_add` | `name: str`, `source_directory_ids: list[int]` | Merges 2–20 playlists into a new deduplicated playlist; sources preserved. |
 | `qqmusic_split_playlist` | `remote_add` | `source_directory_id: int`, `buckets: list[SmartPlaylistBucket]` | Splits 1 source into 1–20 disjoint buckets (unique names, non-overlapping MIDs from source); source preserved. |
 
-## 4. Search & Track Metadata (4 tools)
+## 5. Search & Track Metadata (4 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
@@ -50,7 +59,7 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 | `qqmusic_get_lyrics` | `read_only` | `mid: str` | `mid` matches `[0-9A-Za-z]{1,128}`. Returns `{"mid", "lyric"}`. |
 | `qqmusic_enrich_export_page` | `local_change` | `export_id: str`, `page: int = 1`, `page_size: int = 20`, `include_lyrics: bool = false`, `force_refresh: bool = false` | Max `page_size=50`, concurrency 5, cached 30 days by hashed MID. Optional timestamp-stripped lyrics excerpt `<= 1200` chars. |
 
-## 5. Liked-Songs Organization Workflow (13 tools)
+## 6. Liked-Songs Organization Workflow (13 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |

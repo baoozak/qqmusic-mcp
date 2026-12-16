@@ -87,7 +87,16 @@ QQ 音乐没有官方 API，写接口随时可能被改版或风控。所以在�
 - 自动创建或精确复用唯一同名歌单，分批写入并逐批回读验证。
 - 记录每次运行和通用操作，支持整理计划的有限回滚。
 
-## 34 个 MCP 工具
+## 38 个 MCP 工具
+
+### 云端 / 无头登录与会话管理（适配 Grok Bot / ChatGPT Dots / Meta Muse 云电脑）
+
+| 工具 | 说明 |
+| :--- | :--- |
+| `qqmusic_login_qr_start` | 在云电脑无头浏览器启动 QQ/微信扫码登录，保存二维码 PNG 并内联返回给聊天窗口 |
+| `qqmusic_login_qr_status` | 等待/轮询扫码结果，成功后自动校验、加密保存并热加载到当前 MCP（无需重启） |
+| `qqmusic_login_with_cookie` | 通过 Cookie 验证并加密保存登录态（不回显、不进日志），适用于无浏览器环境 |
+| `qqmusic_logout` | 退出登录，取消待扫码会话并清除本地加密会话缓存 |
 
 ### 通用歌单操作（账号级写入）
 
@@ -413,13 +422,13 @@ qqmusic-mcp setup --client vscode
 
 如果客户端找不到 `qqmusic-mcp`，运行 `Get-Command qqmusic-mcp`，然后把配置中的 `command` 换成输出的完整路径。
 
-## 首次登录
+## 首次登录与云电脑登录
 
-自动安装脚本和 `qqmusic-mcp setup` 会在注册 MCP 客户端之前打开隔离的浏览器窗口（自动探测 Chrome / Edge / Chromium / Brave，或读取 `QQMUSIC_BROWSER_PATH`）。使用 QQ 或微信登录 QQ 音乐即可，检测到登录态并完成服务端验证后窗口自动关闭。无图形界面的 Linux 环境可使用隐藏终端输入模式：
-
-```bash
-qqmusic-mcp login --manual-cookie
-```
+- **桌面端（Windows / macOS / Linux）**：运行 `qqmusic-mcp login` 会打开隔离的浏览器窗口扫码登录。
+- **云电脑 / 无头 Linux（Grok Bot、ChatGPT Dots、Meta Muse、SSH）**：`qqmusic-mcp stdio` 在未登录时也能直接启动，**不再因缺少 GUI 浏览器而崩溃**。你可以：
+  1. **对话内扫码（推荐）**：直接让 Bot 调用 `qqmusic_login_qr_start(method="qq" 或 "wechat")` 生成二维码图片发到聊天框，手机扫码后由 `qqmusic_login_qr_status` 自动完成热加载（如 VM 未安装浏览器可先运行 `qqmusic-mcp install-browser`）。
+  2. **终端无头扫码**：`qqmusic-mcp login --qr --method qq`（保存二维码图片到指定路径并等待扫码）。
+  3. **环境变量 / 管道免浏览器登录**：设置 `QQMUSIC_COOKIE`（或 `QQMUSIC_COOKIE_FILE`），或运行 `printf '%s' "$COOKIE" | qqmusic-mcp login --cookie-stdin` / `qqmusic-mcp login --manual-cookie`。
 
 登录 Cookie 不会以明文写入磁盘、日志或 MCP 响应，各平台加密方式如下：
 
@@ -472,8 +481,9 @@ qqmusic-mcp serve --port 8765 --login-timeout 600
 qqmusic-mcp stdio                     标准 MCP stdio 服务
 qqmusic-mcp serve                     前台 HTTP 服务
 qqmusic-mcp start/status/stop         管理后台 HTTP 服务
-qqmusic-mcp login [--force] [--manual-cookie]  登录并加密保存会话（支持无头 Linux）
-qqmusic-mcp setup --client <client>            登录、注册并检查安装（支持 codex/claude/cursor/vscode/muse/grok）
+qqmusic-mcp login [--force] [--qr] [--cookie-stdin] [--cookie-env] [--manual-cookie]  登录并加密保存会话（支持云电脑扫码/无头 Linux）
+qqmusic-mcp install-browser [--with-deps]                                             安装无头 Chromium 供云电脑扫码登录
+qqmusic-mcp setup --client <client> [--skip-login]                                    登录、注册并检查安装（支持 codex/claude/cursor/vscode/muse/grok）
 qqmusic-mcp doctor --client <client>           检查命令、浏览器、登录和注册
 qqmusic-mcp install --client <client>          注册或输出客户端 MCP 配置
 qqmusic-mcp config --client <client>           输出客户端配置

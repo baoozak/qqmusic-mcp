@@ -24,7 +24,7 @@
       "interface": {
         "displayName": "QQ Music Organizer",
         "shortDescription": "Analyze, organize, and sync QQ Music playlists safely",
-        "longDescription": "Manage your personal QQ Music library safely through 34 MCP tools: run read-only library health checks (duplicates, empty playlists, unorganized liked songs), preview and sync persistent rule-based smart playlists, enrich track metadata, and organize your Liked Songs using a frozen SHA-256 plan, write-probe verification, 20-song read-back batches, and run-level rollback. Liked Songs (dirId 201) is strictly read-only.",
+        "longDescription": "Manage your personal QQ Music library safely through 38 MCP tools: log in inside cloud VMs (Grok Bot, ChatGPT Dots, Meta Muse) via in-chat headless QQ/WeChat QR code or Cookie secrets, run read-only library health checks, preview and sync persistent rule-based smart playlists, enrich track metadata, and organize your Liked Songs using frozen SHA-256 plans, write-probe verification, 20-song read-back batches, and run-level rollback. Liked Songs (dirId 201) is strictly read-only.",
         "developerName": "baoozak",
         "category": "Productivity",
         "capabilities": [

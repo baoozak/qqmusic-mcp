@@ -7,6 +7,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from .auth_session import SessionManager
+from .browser_auth import QRLoginMethod
 from .models import Assignment, OrganizationPlan, RunRecord, SmartPlaylistBucket, SmartPlaylistRule, SongRecord, TaxonomyItem, utc_now
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError
 from .storage import Storage
@@ -21,17 +23,70 @@ PROBE_PLAYLIST_PREFIX = "AI整理-接口测试-"
 
 
 class Organizer:
-    def __init__(self, client: QQMusicClient, storage: Storage):
-        self.client = client
+    def __init__(
+        self,
+        client: QQMusicClient | None,
+        storage: Storage,
+        *,
+        session_manager: SessionManager | None = None,
+    ):
+        self._client = client
         self.storage = storage
+        self.session_manager = session_manager
+
+    @property
+    def client(self) -> QQMusicClient:
+        if self.session_manager is not None:
+            return self.session_manager.require_client()
+        if self._client is None:
+            raise AuthenticationError("QQ Music client is not initialized")
+        return self._client
+
+    def _require_session_manager(self) -> SessionManager:
+        if self.session_manager is None:
+            self.session_manager = SessionManager(data_dir=self.storage.root)
+        return self.session_manager
+
+    async def start_qr_login(
+        self,
+        method: QRLoginMethod = "qq",
+        timeout_seconds: int = 180,
+    ) -> tuple[dict[str, Any], bytes]:
+        return await self._require_session_manager().start_qr_login(
+            method=method,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def check_qr_login(self, login_id: str | None = None, wait_seconds: int = 20) -> dict[str, Any]:
+        return await self._require_session_manager().check_qr_login(login_id=login_id, wait_seconds=wait_seconds)
+
+    async def login_with_cookie(self, cookie: str, persist: bool = True) -> dict[str, Any]:
+        return await self._require_session_manager().login_with_cookie(cookie, persist=persist)
+
+    async def logout(self) -> dict[str, Any]:
+        return await self._require_session_manager().logout()
 
     async def status(self) -> dict[str, Any]:
-        playlists = await self.client.list_created_playlists()
+        if self.session_manager is not None:
+            active = self.session_manager.try_get_client()
+            if active is None:
+                return self.session_manager.unauthenticated_status(self.storage)
+            try:
+                playlists = await active.list_created_playlists()
+            except AuthenticationError as error:
+                return self.session_manager.unauthenticated_status(
+                    self.storage,
+                    reason=f"Saved QQ Music session expired: {error}",
+                )
+            uin = active.uin
+        else:
+            playlists = await self.client.list_created_playlists()
+            uin = self.client.uin
         liked = next((playlist for playlist in playlists if playlist.directory_id == 201), None)
         capability = self.storage.write_capability()
         return {
             "authenticated": True,
-            "account_hint": f"***{self.client.uin[-4:]}" if self.client.uin else None,
+            "account_hint": f"***{uin[-4:]}" if uin else None,
             "liked_found": liked is not None,
             "liked_song_count": liked.song_count if liked else None,
             "created_playlist_count": len(playlists),
