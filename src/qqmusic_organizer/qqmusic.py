@@ -145,40 +145,43 @@ class QQMusicClient:
     async def list_created_playlists(self) -> list[Playlist]:
         if not self.uin:
             raise AuthenticationError("cookie does not contain a usable QQ Music account id")
-        payload = await self._json(
-            "GET",
-            "https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss",
-            params={
-                "hostuin": self.uin,
-                "sin": 0,
-                "size": 200,
-                "g_tk": self.g_tk,
-                "loginUin": self.uin,
-                "format": "json",
-                "inCharset": "utf8",
-                "outCharset": "utf-8",
-                "platform": "yqq.json",
-            },
-        )
-        data = payload.get("data")
-        if not isinstance(data, dict) or not isinstance(data.get("disslist"), list):
-            raise ProtocolChangedError("created-playlist response no longer contains data.disslist")
-        playlists = []
-        for item in data["disslist"]:
-            if not isinstance(item, dict):
-                continue
-            directory_id = item.get("dirid")
-            if not isinstance(directory_id, int):
-                continue
-            playlist_id = item.get("tid") or item.get("dissid")
-            playlists.append(
-                Playlist(
-                    directory_id=directory_id,
-                    playlist_id=int(playlist_id) if str(playlist_id).isdigit() else None,
-                    name=str(item.get("diss_name") or item.get("dissname") or ""),
-                    song_count=int(item.get("song_cnt") or item.get("songnum") or 0),
-                )
+        playlists: list[Playlist] = []
+        seen: set[int] = set()
+        offset = 0
+        page_size = 200
+        total = 0
+        # The legacy fcg_user_created_diss endpoint now rejects these sessions
+        # with "check privacy error!", so use the musicu playlist read API.
+        for _ in range(50):
+            result = await self._musicu(
+                "music.musicasset.PlaylistBaseRead",
+                "GetPlaylistByUin",
+                {"uin": self.uin, "sin": offset, "size": page_size},
             )
+            data = result.get("data")
+            items = data.get("v_playlist") if isinstance(data, dict) else None
+            if not isinstance(items, list):
+                raise ProtocolChangedError("playlist list response no longer contains data.v_playlist")
+            total = int(data.get("total") or total or len(items))
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                directory_id = item.get("dirId")
+                if not isinstance(directory_id, int) or directory_id in seen:
+                    continue
+                seen.add(directory_id)
+                playlist_id = item.get("tid") or item.get("dissid")
+                playlists.append(
+                    Playlist(
+                        directory_id=directory_id,
+                        playlist_id=int(playlist_id) if str(playlist_id).isdigit() else None,
+                        name=str(item.get("dirName") or item.get("diss_name") or item.get("dissname") or ""),
+                        song_count=int(item.get("songNum") or item.get("song_cnt") or item.get("songnum") or 0),
+                    )
+                )
+            offset += len(items)
+            if not items or offset >= total:
+                break
         return playlists
 
     async def liked_playlist(self) -> Playlist:
@@ -191,51 +194,57 @@ class QQMusicClient:
         return liked
 
     async def get_playlist_songs(self, playlist_id: int) -> list[SongRecord]:
-        payload = await self._json(
-            "GET",
-            "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg",
-            params={
-                "type": 1,
-                "utf8": 1,
-                "onlysong": 0,
-                "disstid": playlist_id,
-                "loginUin": self.uin,
-                "format": "json",
-                "inCharset": "utf8",
-                "outCharset": "utf-8",
-            },
-        )
-        cdlist = payload.get("cdlist")
-        if not isinstance(cdlist, list) or not cdlist or not isinstance(cdlist[0], dict):
-            raise ProtocolChangedError("playlist response no longer contains cdlist")
-        raw_songs = cdlist[0].get("songlist")
-        if not isinstance(raw_songs, list):
-            raise ProtocolChangedError("playlist response no longer contains songlist")
         songs: list[SongRecord] = []
         seen: set[str] = set()
-        for item in raw_songs:
-            if not isinstance(item, dict):
-                continue
-            mid = str(item.get("mid") or item.get("songmid") or "")
-            name = str(item.get("name") or item.get("songname") or "")
-            if not mid or not name or mid in seen:
-                continue
-            seen.add(mid)
-            album = item.get("album") if isinstance(item.get("album"), dict) else {}
-            singer_items = item.get("singer") if isinstance(item.get("singer"), list) else []
-            songs.append(
-                SongRecord(
-                    mid=mid,
-                    song_id=item.get("id") or item.get("songid"),
-                    song_type=int(item.get("type") or item.get("songtype") or 0),
-                    name=name,
-                    singers=[str(singer.get("name") or singer.get("singername")) for singer in singer_items if isinstance(singer, dict) and (singer.get("name") or singer.get("singername"))],
-                    album=str(album.get("name") or item.get("albumname") or ""),
-                    album_mid=str(album.get("mid") or item.get("albummid") or ""),
-                    duration_seconds=int(item.get("interval") or 0),
-                )
+        begin = 0
+        page_size = 500
+        declared_count = 0
+        # The legacy fcg_ucc_getcdinfo_byids_cp endpoint now rejects these
+        # sessions with "check privacy error!", so read the playlist through
+        # musicu and page until total_song_num songs have been collected.
+        for _ in range(200):
+            result = await self._musicu(
+                "music.srfDissInfo.DissInfo",
+                "CgiGetDiss",
+                {
+                    "disstid": playlist_id,
+                    "dirid": 0,
+                    "tag": 1,
+                    "song_begin": begin,
+                    "song_num": page_size,
+                    "userinfo": 1,
+                },
             )
-        declared_count = int(cdlist[0].get("songnum") or len(raw_songs))
+            data = result.get("data")
+            raw_songs = data.get("songlist") if isinstance(data, dict) else None
+            if not isinstance(raw_songs, list):
+                raise ProtocolChangedError("playlist response no longer contains data.songlist")
+            declared_count = int(data.get("total_song_num") or declared_count or len(raw_songs))
+            for item in raw_songs:
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get("mid") or item.get("songmid") or "")
+                name = str(item.get("name") or item.get("songname") or "")
+                if not mid or not name or mid in seen:
+                    continue
+                seen.add(mid)
+                album = item.get("album") if isinstance(item.get("album"), dict) else {}
+                singer_items = item.get("singer") if isinstance(item.get("singer"), list) else []
+                songs.append(
+                    SongRecord(
+                        mid=mid,
+                        song_id=item.get("id") or item.get("songid"),
+                        song_type=self._song_type(item),
+                        name=name,
+                        singers=[str(singer.get("name") or singer.get("singername")) for singer in singer_items if isinstance(singer, dict) and (singer.get("name") or singer.get("singername"))],
+                        album=str(album.get("name") or item.get("albumname") or ""),
+                        album_mid=str(album.get("mid") or item.get("albummid") or ""),
+                        duration_seconds=int(item.get("interval") or 0),
+                    )
+                )
+            begin += len(raw_songs)
+            if not raw_songs or begin >= declared_count:
+                break
         if declared_count and not songs:
             raise ProtocolChangedError("playlist declared songs but none could be parsed")
         return songs
@@ -245,9 +254,11 @@ class QQMusicClient:
             raise ValueError("search query must contain 1-100 characters")
         if page < 1 or page_size < 1 or page_size > 50:
             raise ValueError("page must be >= 1 and page_size must be 1-50")
+        # c.y.qq.com now answers this legacy search endpoint with HTTP 500;
+        # the shc.y.qq.com mirror still serves the same JSON shape.
         payload = await self._json(
             "GET",
-            "https://c.y.qq.com/soso/fcgi-bin/client_search_cp",
+            "https://shc.y.qq.com/soso/fcgi-bin/client_search_cp",
             params={
                 "w": query,
                 "p": page,
@@ -302,13 +313,20 @@ class QQMusicClient:
         return {"mid": mid, "lyric": lyric}
 
     @staticmethod
+    def _song_type(item: dict[str, Any]) -> int:
+        raw_type = item.get("type")
+        if raw_type is None:
+            raw_type = item.get("songtype")
+        return int(raw_type or 0)
+
+    @staticmethod
     def _song_from_item(item: dict[str, Any]) -> SongRecord:
         album = item.get("album") if isinstance(item.get("album"), dict) else {}
         singers = item.get("singer") if isinstance(item.get("singer"), list) else []
         return SongRecord(
             mid=str(item.get("mid") or item.get("songmid") or ""),
             song_id=item.get("id") or item.get("songid"),
-            song_type=int(item.get("type") or item.get("songtype") or 0),
+            song_type=QQMusicClient._song_type(item),
             name=str(item.get("name") or item.get("songname") or ""),
             singers=[str(s.get("name") or s.get("singername")) for s in singers if isinstance(s, dict) and (s.get("name") or s.get("singername"))],
             album=str(album.get("name") or item.get("albumname") or ""),

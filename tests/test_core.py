@@ -37,27 +37,38 @@ async def test_gb18030_json_response_is_supported() -> None:
 async def test_export_liked_and_never_persist_cookie(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["cookie"] == "uin=o12345678; qm_keyst=secret-value"
-        if "fcg_user_created_diss" in str(request.url):
+        assert request.url.host == "u.y.qq.com"
+        payload = json.loads(request.content)
+        req = payload["req_0"]
+        if (req["module"], req["method"]) == ("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin"):
             return response(
                 {
                     "code": 0,
-                    "data": {
-                        "disslist": [
-                            {"dirid": 201, "tid": 999, "diss_name": "我喜欢", "song_cnt": 2}
-                        ]
+                    "req_0": {
+                        "code": 0,
+                        "data": {
+                            "total": 1,
+                            "v_playlist": [
+                                {"dirId": 201, "tid": 999, "dirName": "我喜欢", "songNum": 2}
+                            ],
+                        },
                     },
                 }
             )
+        assert (req["module"], req["method"]) == ("music.srfDissInfo.DissInfo", "CgiGetDiss")
         return response(
             {
                 "code": 0,
-                "cdlist": [
-                    {
-                        "songnum": 2,
+                "req_0": {
+                    "code": 0,
+                    "data": {
+                        "total_song_num": 2,
                         "songlist": [
                             {
                                 "id": 1,
                                 "mid": "MID1",
+                                "type": 0,
+                                "songtype": 13,
                                 "name": "夜曲",
                                 "singer": [{"name": "周杰伦"}],
                                 "album": {"name": "十一月的萧邦", "mid": "ALB1"},
@@ -66,14 +77,16 @@ async def test_export_liked_and_never_persist_cookie(tmp_path: Path) -> None:
                             {
                                 "id": 2,
                                 "mid": "MID2",
+                                "type": 0,
+                                "songtype": 13,
                                 "name": "晴天",
                                 "singer": [{"name": "周杰伦"}],
                                 "album": {"name": "叶惠美", "mid": "ALB2"},
                                 "interval": 269,
                             },
                         ],
-                    }
-                ],
+                    },
+                },
             }
         )
 
@@ -92,14 +105,119 @@ async def test_export_liked_and_never_persist_cookie(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_incomplete_export_is_rejected() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        if "fcg_user_created_diss" in str(request.url):
-            return response({"code": 0, "data": {"disslist": [{"dirid": 201, "tid": 999, "song_cnt": 2}]}})
-        return response({"code": 0, "cdlist": [{"songnum": 2, "songlist": [{"id": 1, "mid": "MID1", "name": "One"}]}]})
+        payload = json.loads(request.content)
+        method = payload["req_0"]["method"]
+        if method == "GetPlaylistByUin":
+            return response(
+                {
+                    "code": 0,
+                    "req_0": {
+                        "code": 0,
+                        "data": {
+                            "total": 1,
+                            "v_playlist": [{"dirId": 201, "tid": 999, "dirName": "我喜欢", "songNum": 2}],
+                        },
+                    },
+                }
+            )
+        assert method == "CgiGetDiss"
+        song_begin = payload["req_0"]["param"]["song_begin"]
+        songlist = [{"id": 1, "mid": "MID1", "type": 0, "name": "One"}] if song_begin == 0 else []
+        return response(
+            {"code": 0, "req_0": {"code": 0, "data": {"total_song_num": 2, "songlist": songlist}}}
+        )
 
     client = QQMusicClient("uin=o12345678; qm_keyst=x", httpx.MockTransport(handler))
     with pytest.raises(ProtocolChangedError, match="only 1 of 2"):
         await client.export_liked()
     await client.close()
+
+
+@pytest.mark.anyio
+async def test_playlist_reads_use_musicu_and_paginate() -> None:
+    list_pages = [
+        [
+            {"dirId": 201, "tid": 999, "dirName": "我喜欢", "songNum": 3},
+            {"dirId": 14, "tid": 1001, "dirName": "暗色张力", "songNum": 1},
+        ],
+        [{"dirId": 13, "tid": 1002, "dirName": "热烈燃动", "songNum": 0}],
+    ]
+    song_pages = [
+        [
+            {
+                "id": 1,
+                "mid": "MID1",
+                "type": 0,
+                "songtype": 13,
+                "name": "夜曲",
+                "singer": [{"name": "周杰伦"}],
+                "album": {"name": "十一月的萧邦", "mid": "ALB1"},
+                "interval": 226,
+            },
+            {
+                "id": 2,
+                "mid": "MID2",
+                "type": 0,
+                "songtype": 13,
+                "name": "晴天",
+                "singer": [{"name": "周杰伦"}],
+                "album": {"name": "叶惠美", "mid": "ALB2"},
+                "interval": 269,
+            },
+        ],
+        [
+            {
+                "id": 3,
+                "mid": "MID3",
+                "type": 0,
+                "songtype": 13,
+                "name": "七里香",
+                "singer": [{"name": "周杰伦"}],
+                "album": {"name": "七里香", "mid": "ALB3"},
+                "interval": 299,
+            },
+        ],
+    ]
+    requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        req = payload["req_0"]
+        requests.append(req)
+        if req["method"] == "GetPlaylistByUin":
+            page = list_pages[0 if req["param"]["sin"] == 0 else 1]
+            return response({"code": 0, "req_0": {"code": 0, "data": {"total": 3, "v_playlist": page}}})
+        assert req["method"] == "CgiGetDiss"
+        page = song_pages[0 if req["param"]["song_begin"] == 0 else 1]
+        return response({"code": 0, "req_0": {"code": 0, "data": {"total_song_num": 3, "songlist": page}}})
+
+    client = QQMusicClient("uin=o12345678; qm_keyst=x", httpx.MockTransport(handler))
+    try:
+        playlists = await client.list_created_playlists()
+        songs = await client.get_playlist_songs(999)
+    finally:
+        await client.close()
+
+    assert [(p.directory_id, p.playlist_id, p.name, p.song_count) for p in playlists] == [
+        (201, 999, "我喜欢", 3),
+        (14, 1001, "暗色张力", 1),
+        (13, 1002, "热烈燃动", 0),
+    ]
+    assert [req["param"]["sin"] for req in requests if req["method"] == "GetPlaylistByUin"] == [0, 2]
+    assert [req["param"]["song_begin"] for req in requests if req["method"] == "CgiGetDiss"] == [0, 2]
+    assert [song.mid for song in songs] == ["MID1", "MID2", "MID3"]
+    # New musicu song items carry type=0 alongside a non-zero songtype; type must win.
+    assert all(song.song_type == 0 for song in songs)
+    assert songs[0].model_dump() == {
+        "mid": "MID1",
+        "song_id": 1,
+        "song_type": 0,
+        "name": "夜曲",
+        "singers": ["周杰伦"],
+        "album": "十一月的萧邦",
+        "album_mid": "ALB1",
+        "duration_seconds": 226,
+    }
 
 
 def test_cookie_validation() -> None:
@@ -421,7 +539,8 @@ async def test_modern_musicu_write_request_shapes() -> None:
 async def test_search_detail_and_lyrics_requests() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if "client_search_cp" in str(request.url):
-            return response({"code": 0, "data": {"song": {"totalnum": 1, "list": [{"id": 7, "mid": "MID7", "name": "搜索结果", "singer": [{"name": "歌手"}], "album": {"name": "专辑", "mid": "ALB7"}}]}}})
+            assert request.url.host == "shc.y.qq.com"
+            return response({"code": 0, "data": {"song": {"totalnum": 1, "list": [{"songid": 7, "songmid": "MID7", "songname": "搜索结果", "type": 0, "singer": [{"name": "歌手"}], "albumname": "专辑", "albummid": "ALB7", "interval": 200}]}}})
         if "lyric/fcgi-bin" in str(request.url):
             return response({"code": 0, "lyric": "[00:01.00]歌词"})
         payload = json.loads(request.content)
@@ -431,7 +550,12 @@ async def test_search_detail_and_lyrics_requests() -> None:
     client = QQMusicClient("uin=o12345678; qm_keyst=x", httpx.MockTransport(handler))
     try:
         found = await client.search_songs("搜索结果")
-        assert found["total"] == 1 and found["songs"][0]["mid"] == "MID7"
+        assert found["total"] == 1
+        assert found["songs"][0]["mid"] == "MID7"
+        assert found["songs"][0]["name"] == "搜索结果"
+        assert found["songs"][0]["album"] == "专辑"
+        assert found["songs"][0]["album_mid"] == "ALB7"
+        assert found["songs"][0]["song_type"] == 0
         assert (await client.get_song_detail("MID7"))["title"] == "详情"
         assert (await client.get_lyrics("MID7"))["lyric"] == "[00:01.00]歌词"
     finally:

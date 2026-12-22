@@ -85,16 +85,27 @@ def _create_organizer(args: argparse.Namespace) -> tuple[Organizer, QQMusicClien
         parse_cookie(raw_cookie)
     except ValueError as error:
         raise StartupError(f"Invalid Cookie: {error}") from error
-    client = QQMusicClient(raw_cookie)
+    async def _validate_cached_session(cookie: str) -> None:
+        probe = QQMusicClient(cookie)
+        try:
+            await probe.list_created_playlists()
+        finally:
+            await probe.close()
+
     if not args.manual_cookie and cache_path.exists():
         try:
-            asyncio.run(client.list_created_playlists())
+            # Validate in a throwaway client: asyncio.run() closes its loop, so
+            # the real client must be created afterwards inside the server loop.
+            asyncio.run(_validate_cached_session(raw_cookie))
         except AuthenticationError:
-            asyncio.run(client.close())
             delete_cookie(cache_path)
             raw_cookie = _capture_login_cookie(args.login_timeout)
             save_cookie(cache_path, raw_cookie)
-            client = QQMusicClient(raw_cookie)
+        except QQMusicError:
+            # Keep the cached session and let the MCP server start even when the
+            # validation probe hits a protocol change or transient network error.
+            pass
+    client = QQMusicClient(raw_cookie)
     storage = Storage()
     storage.start_session()
     return Organizer(client, storage), client
