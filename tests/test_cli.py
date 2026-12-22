@@ -6,7 +6,7 @@ from argparse import Namespace
 import pytest
 
 from qqmusic_organizer import cli
-from qqmusic_organizer.qqmusic import AuthenticationError
+from qqmusic_organizer.qqmusic import AuthenticationError, ProtocolChangedError
 
 
 def test_config_shapes(monkeypatch, capsys) -> None:
@@ -47,6 +47,37 @@ def test_login_reuses_valid_encrypted_session(monkeypatch, capsys) -> None:
 
     assert cli.login(Namespace(login_timeout=600, force=False)) == 0
     assert "already valid" in capsys.readouterr().out
+
+
+def test_cached_session_protocol_error_does_not_crash_startup(monkeypatch, tmp_path) -> None:
+    instances: list[object] = []
+
+    class FakeClient:
+        def __init__(self, cookie: str) -> None:
+            self.cookie = cookie
+            instances.append(self)
+
+        async def list_created_playlists(self):
+            raise ProtocolChangedError("created-playlist response changed")
+
+        async def close(self) -> None:
+            pass
+
+    class FakeStorage:
+        def start_session(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "default_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(cli, "load_cookie", lambda _: "uin=o123; qm_keyst=test")
+    monkeypatch.setattr(cli, "QQMusicClient", FakeClient)
+    monkeypatch.setattr(cli, "Storage", FakeStorage)
+    monkeypatch.setattr(cli, "delete_cookie", lambda _: pytest.fail("cached cookie should be kept"))
+    monkeypatch.setattr(cli, "_capture_login_cookie", lambda _: pytest.fail("login should not be triggered"))
+    (tmp_path / "session.dpapi").write_bytes(b"cached")
+
+    organizer, client = cli._create_organizer(Namespace(manual_cookie=False, login_timeout=600))
+    assert client is instances[-1]
+    assert organizer.client is client
 
 
 def test_login_validates_before_saving(monkeypatch, capsys) -> None:
