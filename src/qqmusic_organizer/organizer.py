@@ -8,7 +8,7 @@ from collections import Counter
 from typing import Any
 
 from .auth_session import SessionManager
-from .browser_auth import QRLoginMethod
+from .http_qr_auth import QRLoginMethod
 from .models import Assignment, OrganizationPlan, RunRecord, SmartPlaylistBucket, SmartPlaylistRule, SongRecord, TaxonomyItem, utc_now
 from .qqmusic import AuthenticationError, QQMusicClient, QQMusicError
 from .storage import Storage
@@ -51,19 +51,14 @@ class Organizer:
         self,
         method: QRLoginMethod = "qq",
         timeout_seconds: int = 180,
-        proxy: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         return await self._require_session_manager().start_qr_login(
             method=method,
             timeout_seconds=timeout_seconds,
-            proxy=proxy,
         )
 
     async def check_qr_login(self, login_id: str | None = None, wait_seconds: int = 20) -> dict[str, Any]:
         return await self._require_session_manager().check_qr_login(login_id=login_id, wait_seconds=wait_seconds)
-
-    async def login_with_cookie(self, cookie: str, persist: bool = True) -> dict[str, Any]:
-        return await self._require_session_manager().login_with_cookie(cookie, persist=persist)
 
     async def logout(self) -> dict[str, Any]:
         return await self._require_session_manager().logout()

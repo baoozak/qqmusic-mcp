@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires the qqmusic-mcp MCP server on Windows 10/11, macOS, or Linux (including headless cloud VMs).
 metadata:
   author: baoozak
-  version: "1.1.0"
+  version: "1.2.0"
   category: music-library
 ---
 
@@ -17,7 +17,7 @@ Use this skill whenever `qqmusic_status` returns `authenticated: false` or the u
 
 1. **Check current state:** Call `qqmusic_status`. If `authenticated: true`, no login is needed.
 2. **Start pure-HTTP QR login (no Chromium needed):** Ask whether the user prefers **QQ** (default) or **WeChat** if unclear, or default to `"qq"` and call:
-   - `qqmusic_login_qr_start(method="qq", timeout_seconds=180)` (or `method="wechat"`, and optional `proxy="http://..."` if not already exported in env).
+   - `qqmusic_login_qr_start(method="qq", timeout_seconds=180)` (or `method="wechat"`). Proxy settings are read strictly from host environment variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, `QQMUSIC_PROXY`).
    - Uses pure HTTP (`httpx`) directly against QQ `ptlogin2` (`ptqrshow`/`ptqrlogin` -> `oauth2.0/authorize` -> `musicu.fcg`) or WeChat `qrconnect` (`lp.open.weixin.qq.com` -> `musicu.fcg`). **No browser or Chromium is launched**, and standard proxy env vars (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, `QQMUSIC_PROXY`) work identically to `curl`/Python.
    - Saves the QR image to `qr_image_path` and returns both metadata and the inline image.
 3. **Present the QR code to the user:**
@@ -28,14 +28,14 @@ Use this skill whenever `qqmusic_status` returns `authenticated: false` or the u
    - As soon as `status == "authenticated"`, the session is validated, encrypted on disk, and hot-loaded into the running MCP server — **no MCP restart is needed**. Immediately continue with the user's music task.
    - If `status == "expired"`, inform the user and call `qqmusic_login_qr_start` again for a fresh QR code.
 
-## Fallback: Cookie Environment Variable or Manual Cookie Import
+## Fallback: Cookie Environment Variable or CLI Import
 
 If a network firewall blocks QQ/WeChat login endpoints:
 1. **Cloud VM Secret / Environment Variable (best for long-lived bots):**
    - Ask the user to configure `QQMUSIC_COOKIE` (or `QQMUSIC_COOKIE_FILE`) in the cloud VM's Secrets/Env settings. The running MCP server automatically picks it up on the next call.
-2. **Direct private import:**
-   - If the user pastes a QQ Music Cookie directly in a private chat, call `qqmusic_login_with_cookie(cookie=..., persist=true)`.
-   - **Never repeat, quote, or log the raw Cookie in your response.** Report only `authenticated`, `account_hint`, `playlist_count`, and `session_backend`.
+2. **Direct CLI import (never paste Cookies into chat):**
+   - Ask the user to run `qqmusic-mcp login --cookie-stdin` or `qqmusic-mcp login --manual-cookie` directly in the shell.
+   - **Do not ask the user to send a raw Cookie in the conversation** — there is intentionally no MCP tool that accepts a raw Cookie string so credentials never enter LLM chat histories.
 
 ## Signing Out / Switching Accounts
 

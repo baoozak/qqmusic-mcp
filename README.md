@@ -87,15 +87,14 @@ QQ 音乐没有官方 API，写接口随时可能被改版或风控。所以在�
 - 自动创建或精确复用唯一同名歌单，分批写入并逐批回读验证。
 - 记录每次运行和通用操作，支持整理计划的有限回滚。
 
-## 38 个 MCP 工具
+## 37 个 MCP 工具
 
 ### 云端 / 无头登录与会话管理（适配 Grok Bot / ChatGPT Dots / Meta Muse 云电脑）
 
 | 工具 | 说明 |
 | :--- | :--- |
-| `qqmusic_login_qr_start` | 纯 HTTP 启动 QQ（`ptlogin2`）/微信扫码登录（无需 Chromium，原生走代理），保存并内联返回二维码图片 |
+| `qqmusic_login_qr_start` | 纯 HTTP 启动 QQ（`ptlogin2`）/微信扫码登录（无需 Chromium，自动读取宿主代理环境变量），保存并内联返回二维码图片 |
 | `qqmusic_login_qr_status` | 等待/轮询扫码结果，成功后自动校验、加密保存并热加载到当前 MCP（无需重启） |
-| `qqmusic_login_with_cookie` | 通过 Cookie 验证并加密保存登录态（不回显、不进日志），适用于无浏览器环境 |
 | `qqmusic_logout` | 退出登录，取消待扫码会话并清除本地加密会话缓存 |
 
 ### 通用歌单操作（账号级写入）
@@ -322,7 +321,7 @@ AI 会调用 `qqmusic_preview_smart_playlist_sync` 保存规则并返回
 推荐在终端运行自动安装脚本（或在本地克隆目录中运行 `bash install.sh --local`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/baoozak/qqmusic-mcp/main/install.sh | bash
+curl -fsSL https://github.com/baoozak/qqmusic-mcp/releases/latest/download/install.sh | bash
 ```
 
 #### Windows（PowerShell）
@@ -497,7 +496,6 @@ qqmusic-mcp stdio                     标准 MCP stdio 服务
 qqmusic-mcp serve                     前台 HTTP 服务
 qqmusic-mcp start/status/stop         管理后台 HTTP 服务
 qqmusic-mcp login [--force] [--qr] [--cookie-stdin] [--cookie-env] [--manual-cookie]  登录并加密保存会话（支持云电脑扫码/无头 Linux）
-qqmusic-mcp install-browser [--with-deps]                                             安装无头 Chromium 供云电脑扫码登录
 qqmusic-mcp setup --client <client> [--skip-login]                                    登录、注册并检查安装（支持 codex/claude/cursor/vscode/muse/grok）
 qqmusic-mcp doctor --client <client>           检查命令、浏览器、登录和注册
 qqmusic-mcp install --client <client>          注册或输出客户端 MCP 配置

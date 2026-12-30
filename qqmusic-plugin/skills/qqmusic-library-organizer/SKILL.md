@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires the qqmusic-mcp MCP server on Windows 10/11, macOS, or Linux (local stdio or authenticated Streamable HTTP endpoint).
 metadata:
   author: baoozak
-  version: "1.1.0"
+  version: "1.2.0"
   category: music-library
 ---
 

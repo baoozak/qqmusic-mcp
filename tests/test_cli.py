@@ -77,10 +77,10 @@ def test_cached_session_protocol_error_does_not_crash_startup(monkeypatch, tmp_p
     monkeypatch.setattr(cli, "_capture_login_cookie", lambda _: pytest.fail("login should not be triggered"))
     cache_file = cli._session_cache_path()
     cache_file.write_bytes(b"cached")
-    monkeypatch.setattr("qqmusic_organizer.auth_session.QQMusicClient", FakeClient)
     monkeypatch.setattr("qqmusic_organizer.auth_session.load_cookie", lambda _: "uin=o123; qm_keyst=test")
 
     organizer, session_manager = cli._create_organizer(Namespace(manual_cookie=False, login_timeout=600))
+    session_manager._client_factory = FakeClient
     assert organizer.session_manager is session_manager
     assert cache_file.exists()
     with pytest.raises(ProtocolChangedError):

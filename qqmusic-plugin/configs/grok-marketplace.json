@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "qqmusic-mcp",
-      "description": "Safe QQ Music personal library analyzer, smart-playlist syncer, Liked Songs organizer, and cloud-VM QR login via 38 MCP tools.",
+      "description": "Safe QQ Music personal library analyzer, smart-playlist syncer, Liked Songs organizer, and cloud-VM QR login via 37 MCP tools.",
       "category": "productivity",
       "source": {
         "url": "https://github.com/baoozak/qqmusic-mcp",

@@ -443,14 +443,6 @@ def login(args: argparse.Namespace) -> int:
     return 0
 
 
-def install_browser(args: argparse.Namespace) -> int:
-    cmd = [sys.executable, "-m", "playwright", "install", "chromium"]
-    if getattr(args, "with_deps", False) and sys.platform.startswith("linux"):
-        cmd.insert(-1, "--with-deps")
-    result = subprocess.run(cmd, check=False)
-    return int(result.returncode)
-
-
 def _installed_browser() -> str | None:
     from .browser_auth import find_installed_browser
 
@@ -645,9 +637,6 @@ def make_parser() -> argparse.ArgumentParser:
     login_parser.add_argument("--cookie-stdin", action="store_true", help="read Cookie from stdin pipe (non-interactive)")
     login_parser.add_argument("--cookie-env", action="store_true", help="import Cookie from QQMUSIC_COOKIE or QQMUSIC_COOKIE_FILE")
     login_parser.set_defaults(func=login)
-    browser_parser = subparsers.add_parser("install-browser", help="install Playwright Chromium for headless QR login")
-    browser_parser.add_argument("--with-deps", action="store_true", help="also install Linux OS browser dependencies")
-    browser_parser.set_defaults(func=install_browser)
     install_parser = subparsers.add_parser("install", help="register this MCP with a client")
     install_parser.add_argument("--client", choices=["codex", "claude", "cursor", "vscode", "muse", "grok"], default="codex")
     install_parser.set_defaults(func=install)

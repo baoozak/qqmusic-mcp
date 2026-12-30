@@ -12,6 +12,23 @@ import pytest
 from qqmusic_organizer import browser_auth, cli, session_cache, storage
 
 
+_REAL_OS_NAME = os.name
+
+
+class _PosixOsProxy:
+    """Shadow os.name='posix' inside a single module without mutating stdlib os.name."""
+
+    name = "posix"
+
+    def __getattr__(self, item: str):
+        if item == "fchmod" and not hasattr(os, "fchmod"):
+            return lambda fd, mode: None
+        return getattr(os, item)
+
+
+_POSIX_OS = _PosixOsProxy()
+
+
 # ---------------------------------------------------------------------------
 # Cross-platform storage directories
 # ---------------------------------------------------------------------------
@@ -25,7 +42,7 @@ def test_default_data_dir_override(monkeypatch, tmp_path: Path) -> None:
 def test_default_data_dir_macos_and_linux(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.delenv("QQMUSIC_ORGANIZER_DATA_DIR", raising=False)
     monkeypatch.setattr(storage.Path, "home", classmethod(lambda cls: tmp_path))
-    monkeypatch.setattr(storage.os, "name", "posix")
+    monkeypatch.setattr(storage, "os", _POSIX_OS)
 
     monkeypatch.setattr(storage.sys, "platform", "darwin")
     assert storage.default_data_dir() == tmp_path / "Library" / "Application Support" / "QQMusicOrganizer"
@@ -70,7 +87,7 @@ def test_macos_keychain_round_trip_uses_stdin_not_argv(monkeypatch, tmp_path: Pa
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         raise AssertionError(f"unexpected command: {args}")
 
-    monkeypatch.setattr(session_cache.os, "name", "posix")
+    monkeypatch.setattr(session_cache, "os", _POSIX_OS)
     monkeypatch.setattr(session_cache.sys, "platform", "darwin")
     monkeypatch.delenv("QQMUSIC_SESSION_BACKEND", raising=False)
     monkeypatch.setattr(session_cache, "_macos_security_bin", lambda: "/usr/bin/security")
@@ -84,7 +101,7 @@ def test_macos_keychain_round_trip_uses_stdin_not_argv(monkeypatch, tmp_path: Pa
     assert "secret-value" not in on_disk
     assert json.loads(on_disk)["backend"] == "macos-keychain"
     assert session_cache.detect_session_backend(cache_path) == "macos-keychain"
-    if os.name != "nt":
+    if _REAL_OS_NAME != "nt":
         assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     assert session_cache.load_cookie(cache_path) == raw
 
@@ -118,7 +135,7 @@ def test_linux_secret_service_round_trip_uses_stdin_not_argv(monkeypatch, tmp_pa
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         raise AssertionError(f"unexpected command: {args}")
 
-    monkeypatch.setattr(session_cache.os, "name", "posix")
+    monkeypatch.setattr(session_cache, "os", _POSIX_OS)
     monkeypatch.setattr(session_cache.sys, "platform", "linux")
     monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
     monkeypatch.delenv("QQMUSIC_SESSION_BACKEND", raising=False)
@@ -140,7 +157,7 @@ def test_linux_secret_service_round_trip_uses_stdin_not_argv(monkeypatch, tmp_pa
 
 def test_posix_encrypted_file_fallback_round_trip_and_tamper_detection(monkeypatch, tmp_path: Path) -> None:
     pytest.importorskip("cryptography")
-    monkeypatch.setattr(session_cache.os, "name", "posix")
+    monkeypatch.setattr(session_cache, "os", _POSIX_OS)
     monkeypatch.setattr(session_cache.sys, "platform", "linux")
     monkeypatch.setenv("QQMUSIC_SESSION_BACKEND", "file")
     monkeypatch.delenv("QQMUSIC_SESSION_KEY", raising=False)
@@ -152,7 +169,7 @@ def test_posix_encrypted_file_fallback_round_trip_and_tamper_detection(monkeypat
     on_disk = cache_path.read_bytes()
     assert raw.encode("utf-8") not in on_disk
     assert session_cache.detect_session_backend(cache_path) == "posix-encrypted-file"
-    if os.name != "nt":
+    if _REAL_OS_NAME != "nt":
         assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
         assert stat.S_IMODE(session_cache._keyfile_path(cache_path).stat().st_mode) == 0o600
     assert session_cache.load_cookie(cache_path) == raw
@@ -172,7 +189,7 @@ def test_posix_encrypted_file_fallback_round_trip_and_tamper_detection(monkeypat
 
 def test_posix_encrypted_file_with_env_key_creates_no_keyfile(monkeypatch, tmp_path: Path) -> None:
     pytest.importorskip("cryptography")
-    monkeypatch.setattr(session_cache.os, "name", "posix")
+    monkeypatch.setattr(session_cache, "os", _POSIX_OS)
     monkeypatch.setattr(session_cache.sys, "platform", "linux")
     monkeypatch.setenv("QQMUSIC_SESSION_BACKEND", "file")
     monkeypatch.setenv("QQMUSIC_SESSION_KEY", "unit-test-passphrase-value")
@@ -195,7 +212,7 @@ def test_find_installed_browser_override_and_linux(monkeypatch, tmp_path: Path) 
     assert browser_auth.find_installed_browser() == str(fake_browser.resolve())
 
     monkeypatch.delenv("QQMUSIC_BROWSER_PATH", raising=False)
-    monkeypatch.setattr(browser_auth.os, "name", "posix")
+    monkeypatch.setattr(browser_auth, "os", _POSIX_OS)
     monkeypatch.setattr(browser_auth.sys, "platform", "linux")
     linux_chromium = tmp_path / "chromium"
     linux_chromium.touch()
@@ -249,7 +266,7 @@ def test_command_finds_posix_launcher_next_to_python(monkeypatch, tmp_path: Path
     launcher = bin_dir / "qqmusic-mcp"
     python.touch()
     launcher.touch()
-    monkeypatch.setattr(cli.os, "name", "posix")
+    monkeypatch.setattr(cli, "os", _POSIX_OS)
     monkeypatch.setattr(cli.sys, "argv", ["qqmusic-mcp"])
     monkeypatch.setattr(cli.sys, "executable", str(python))
 
@@ -259,7 +276,7 @@ def test_command_finds_posix_launcher_next_to_python(monkeypatch, tmp_path: Path
 def test_is_managed_process_posix_verifies_serve_and_command(monkeypatch, tmp_path: Path) -> None:
     launcher = tmp_path / "qqmusic-mcp"
     launcher.touch()
-    monkeypatch.setattr(cli.os, "name", "posix")
+    monkeypatch.setattr(cli, "os", _POSIX_OS)
     monkeypatch.setattr(cli.sys, "platform", "darwin")
 
     monkeypatch.setattr(cli, "_process_cmdline", lambda pid: ["/usr/bin/python3", str(launcher), "serve", "--port", "8765"])
@@ -272,7 +289,7 @@ def test_is_managed_process_posix_verifies_serve_and_command(monkeypatch, tmp_pa
 def test_doctor_succeeds_on_macos_and_linux(monkeypatch, capsys, tmp_path: Path) -> None:
     launcher = tmp_path / "qqmusic-mcp"
     launcher.touch()
-    monkeypatch.setattr(cli.os, "name", "posix")
+    monkeypatch.setattr(cli, "os", _POSIX_OS)
     monkeypatch.setattr(cli.sys, "platform", "darwin")
     monkeypatch.setattr(cli, "_command", lambda: str(launcher))
     monkeypatch.setattr(cli, "_installed_browser", lambda: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")

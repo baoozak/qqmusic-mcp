@@ -51,8 +51,24 @@ _PTUI_ARG_RE = re.compile(
 )
 _JS_ESCAPE_RE = re.compile(r"""\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(['"\\/]))""")
 _QQ_CHECK_SIG_HOSTS = {"ssl.ptlogin2.graph.qq.com", "ssl.ptlogin2.qq.com"}
+_QQ_JUMP_HOSTS = {"graph.qq.com", "ssl.ptlogin2.graph.qq.com", "ssl.ptlogin2.qq.com"}
 _WX_UUID_RE = re.compile(r"/connect/qrcode/([A-Za-z0-9_-]+)")
 _WX_POLL_RE = re.compile(r"wx_errcode\s*=\s*(\d+)\s*;\s*window\.wx_code\s*=\s*'([^']*)'")
+
+
+def _is_allowed_https_url(url: str, allowed_hosts: set[str], *, required_path: str | None = None) -> bool:
+    try:
+        target = urlsplit(url)
+    except ValueError:
+        return False
+    return (
+        target.scheme == "https"
+        and target.hostname in allowed_hosts
+        and target.port in (None, 443)
+        and target.username is None
+        and target.password is None
+        and (required_path is None or target.path == required_path)
+    )
 
 
 def ptqrtoken(qrsig: str) -> int:
@@ -444,16 +460,7 @@ class HttpQRLoginSession:
 
     async def _exchange_qq_sigx_for_cookie(self, sigx_url: str) -> str:
         assert self._client is not None
-        try:
-            target = urlsplit(sigx_url)
-            allowed = (
-                target.scheme == "https" and target.hostname in _QQ_CHECK_SIG_HOSTS
-                and target.port in (None, 443) and target.username is None
-                and target.password is None and target.path == "/check_sig"
-            )
-        except ValueError:
-            allowed = False
-        if not allowed:
+        if not _is_allowed_https_url(sigx_url, _QQ_CHECK_SIG_HOSTS, required_path="/check_sig"):
             raise RuntimeError("QQ ptqrlogin returned an invalid check_sig redirect")
         # Step 1: check_sig sets graph.qq.com p_skey / skey / uin cookies.
         sig_resp = await self._client.get(sigx_url, headers={"Referer": "https://xui.ptlogin2.qq.com/"})
@@ -465,8 +472,11 @@ class HttpQRLoginSession:
             or self._client.cookies.get("p_skey", domain="graph.qq.com")
             or self._client.cookies.get("p_skey")
         )
-        if not p_skey and sig_resp.headers.get("location"):
-            jump = await self._client.get(sig_resp.headers["location"])
+        jump_location = sig_resp.headers.get("location")
+        if not p_skey and jump_location:
+            if not _is_allowed_https_url(jump_location, _QQ_JUMP_HOSTS):
+                raise RuntimeError("QQ check_sig returned an untrusted redirect location")
+            jump = await self._client.get(jump_location)
             p_skey = jump.cookies.get("p_skey") or self._client.cookies.get("p_skey")
         if not p_skey:
             raise RuntimeError("QQ check_sig did not provide p_skey for OAuth authorization")

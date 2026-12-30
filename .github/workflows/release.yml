@@ -17,6 +17,7 @@ jobs:
           python-version: "3.11"
       - run: uv sync --locked --extra dev
       - run: uv run pytest
+      - run: uv run python qqmusic-plugin/scripts/validate_plugin.py
       - run: uv build
       - run: uvx twine check dist/*
       - name: Validate tag and prepare release assets
@@ -33,6 +34,8 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 $wheels[0].FullName).Hash.ToLowerInvariant()
           "$hash  $($wheels[0].Name)" | Set-Content -Encoding ascii "$($wheels[0].FullName).sha256"
           Copy-Item install.ps1 dist\install.ps1
+          $shContent = ([IO.File]::ReadAllText('install.sh') -replace "`r`n", "`n")
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist) 'install.sh'), $shContent, [Text.UTF8Encoding]::new($false))
       - uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -40,4 +43,5 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
             dist/install.ps1
+            dist/install.sh
           generate_release_notes: true

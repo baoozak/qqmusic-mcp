@@ -1,6 +1,6 @@
-# QQ Music MCP — Complete 38-Tool Reference
+# QQ Music MCP — Complete 37-Tool Reference
 
-Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`, and `qqmusic.py` (`qqmusic-mcp` v1.1.0).
+Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`, and `qqmusic.py` (`qqmusic-mcp` v1.2.0).
 
 ## Tool Annotations Legend
 
@@ -9,13 +9,12 @@ Source of truth: `src/qqmusic_organizer/server.py`, `models.py`, `organizer.py`,
 - `remote_add`: `readOnlyHint=false, destructiveHint=false, idempotentHint=false` (remote QQ Music additive writes; requires write probe)
 - `remote_delete`: `readOnlyHint=false, destructiveHint=true, idempotentHint=false` (remote QQ Music removals/deletions; requires explicit user confirmation)
 
-## 1. Authentication & Cloud VM Session (4 tools)
+## 1. Authentication & Cloud VM Session (3 tools)
 
 | Tool | Annotation | Parameters | Notes & Constraints |
 | :--- | :--- | :--- | :--- |
-| `qqmusic_login_qr_start` | `local_change` | `method: "qq" \| "wechat" = "qq"`, `timeout_seconds: int = 180`, `proxy: str \| null = null` | Starts pure-HTTP QR login via `httpx` (QQ `ptlogin2` or WeChat `qrconnect`, **no Chromium needed**; automatically honors `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`); saves QR image to `qr_image_path` and returns metadata (`TextContent`) + inline QR image (`ImageContent`). |
+| `qqmusic_login_qr_start` | `local_change` | `method: "qq" \| "wechat" = "qq"`, `timeout_seconds: int = 180` | Starts pure-HTTP QR login via `httpx` (QQ `ptlogin2` or WeChat `qrconnect`, **no Chromium needed**; automatically honors host env vars `QQMUSIC_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY`); saves QR image to `qr_image_path` and returns metadata (`TextContent`) + inline QR image (`ImageContent`). |
 | `qqmusic_login_qr_status` | `read_only` | `login_id: str \| null = null`, `wait_seconds: int = 20` | Waits `0..60` seconds for phone scan completion; validates, saves encrypted session, deletes temp QR PNG, and hot-activates the running MCP server without restart. |
-| `qqmusic_login_with_cookie` | `local_change` | `cookie: str`, `persist: bool = true` | Validates a QQ Music Cookie, optionally stores it encrypted, and hot-activates the session. Never echoes or logs the raw Cookie. |
 | `qqmusic_logout` | `local_change` | none | Cancels any pending QR login, removes the encrypted session cache, and clears the in-memory session. |
 
 ## 2. General Playlist Operations (7 tools)

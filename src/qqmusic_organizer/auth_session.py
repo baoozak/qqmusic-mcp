@@ -128,7 +128,8 @@ class SessionManager:
         if client is None:
             raise AuthenticationError(
                 "QQ Music is not logged in yet. Call qqmusic_login_qr_start(method='qq' or 'wechat') "
-                "to get a QR code to scan, call qqmusic_login_with_cookie, or set QQMUSIC_COOKIE."
+                "to get a QR code to scan, set QQMUSIC_COOKIE / QQMUSIC_COOKIE_FILE, "
+                "or run 'qqmusic-mcp login --qr' / '--cookie-stdin'."
             )
         return client
 
@@ -163,42 +164,11 @@ class SessionManager:
             "session_backend": detect_session_backend(self.cache_path) if persist else "memory",
         }
 
-    async def login_with_cookie(self, raw_cookie: str, *, persist: bool = True) -> dict[str, Any]:
-        parse_cookie(raw_cookie)
-        client = self._client_factory(raw_cookie)
-        try:
-            playlist_count = len(await client.list_created_playlists())
-        except Exception:
-            await client.close()
-            raise
-
-        if persist:
-            save_cookie(self.cache_path, raw_cookie)
-            cache_mtime = self._current_cache_mtime()
-            source = "cache"
-        else:
-            cache_mtime = None
-            source = "memory"
-
-        if self._active_qr is not None:
-            await self._active_qr.cancel()
-            self._active_qr = None
-
-        self._replace_client(client, source=source, cache_mtime=cache_mtime)
-        return {
-            "authenticated": True,
-            "account_hint": f"***{client.uin[-4:]}" if client.uin else None,
-            "playlist_count": playlist_count,
-            "persisted": persist,
-            "session_backend": detect_session_backend(self.cache_path) if persist else "memory",
-        }
-
     async def start_qr_login(
         self,
         *,
         method: QRLoginMethod = "qq",
         timeout_seconds: int = 180,
-        proxy: str | None = None,
     ) -> tuple[dict[str, Any], bytes]:
         if self._active_qr is not None:
             await self._active_qr.cancel()
@@ -228,15 +198,12 @@ class SessionManager:
                 "session_backend": detect_session_backend(self.cache_path),
             }
 
-        session_kwargs: dict[str, Any] = {
-            "method": method,
-            "timeout_seconds": timeout_seconds,
-            "qr_path": qr_path,
-            "on_cookie": _activate_from_qr,
-        }
-        if proxy is not None:
-            session_kwargs["proxy"] = proxy
-        session = self._qr_session_factory(**session_kwargs)
+        session = self._qr_session_factory(
+            method=method,
+            timeout_seconds=timeout_seconds,
+            qr_path=qr_path,
+            on_cookie=_activate_from_qr,
+        )
         self._active_qr = session
         state, image_bytes = await session.start()
         remaining = max(0, int(state.expires_at - time.monotonic()))
@@ -248,7 +215,7 @@ class SessionManager:
             "message": state.message,
             "qr_image_path": state.qr_image_path,
             "qr_mime_type": state.qr_mime_type,
-            "proxy": proxy_display_server(resolve_proxy_settings(proxy)),
+            "proxy": proxy_display_server(resolve_proxy_settings()),
             "expires_in_seconds": remaining,
             "instructions": (
                 f"Show the attached {state.method.upper()} QR code image (or file at {state.qr_image_path}) "
@@ -330,9 +297,8 @@ class SessionManager:
             "qr_login_id": qr_state.login_id if (qr_state and qr_state.status in ("waiting_for_scan", "scanned")) else None,
             "login_methods": [
                 "Call qqmusic_login_qr_start(method='qq' or 'wechat') to fetch a scannable QR code over pure HTTP (no Chromium required), then poll qqmusic_login_qr_status.",
-                "Or set QQMUSIC_COOKIE / QQMUSIC_COOKIE_FILE in the cloud VM environment.",
-                "Or call qqmusic_login_with_cookie(cookie=...) if the user provides a QQ Music Cookie.",
-                "Or run 'qqmusic-mcp login --qr' or 'qqmusic-mcp login --cookie-stdin' in the VM shell.",
+                "Or set QQMUSIC_COOKIE / QQMUSIC_COOKIE_FILE in the host or cloud VM environment.",
+                "Or run 'qqmusic-mcp login --qr' or 'qqmusic-mcp login --cookie-stdin' in the shell.",
             ],
         }
 

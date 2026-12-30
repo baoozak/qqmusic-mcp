@@ -1,11 +1,11 @@
 # QQ Music Organizer Plugin — Agent Operating Instructions
 
-This plugin connects ChatGPT / Codex / Dots, Meta Muse, and xAI Grok Bot to the `qqmusic-mcp` MCP server (38 tools) for logging in on cloud VMs, reading, auditing, classifying, and safely mutating a personal QQ Music library.
+This plugin connects ChatGPT / Codex / Dots, Meta Muse, and xAI Grok Bot to the `qqmusic-mcp` MCP server (37 tools) for logging in on cloud VMs, reading, auditing, classifying, and safely mutating a personal QQ Music library.
 
 ## Hard Safety Invariants (Never Violate)
 
 1. **Liked Songs (`directory_id = 201`) is strictly read-only.** Never attempt to add songs to, remove songs from, overwrite, or delete `201`.
-2. **Always check status first — and handle cloud VM login gracefully.** Call `qqmusic_status` first. If `authenticated` is `false`, do **not** give up or ask for a GUI browser window; immediately follow `qqmusic-cloud-login` (`qqmusic_login_qr_start` -> display QR image in chat -> `qqmusic_login_qr_status`, or `QQMUSIC_COOKIE` / `qqmusic_login_with_cookie`).
+2. **Always check status first — and handle cloud VM login gracefully.** Call `qqmusic_status` first. If `authenticated` is `false`, do **not** give up or ask for a GUI browser window; immediately follow `qqmusic-cloud-login` (`qqmusic_login_qr_start` -> display QR image in chat -> `qqmusic_login_qr_status`, or guide the user to set `QQMUSIC_COOKIE` / run CLI `qqmusic-mcp login --cookie-stdin`). Never ask the user to paste a raw Cookie into chat.
 3. **Preview before every remote write.**
    - For Liked Songs organization: complete `qqmusic_preview_plan`, present coverage, playlist counts, and `needs_review` counts to the user, and wait for explicit confirmation before calling `qqmusic_finalize_plan`, `qqmusic_probe_write`, and `qqmusic_apply_plan`.
    - For rule-based smart playlists: prefer `qqmusic_preview_smart_playlist_sync` over one-off creation, show additions and optional removals plus `preview_sha256`, and wait for confirmation before calling `qqmusic_apply_smart_playlist_sync`.

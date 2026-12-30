@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "qqmusic-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Safe QQ Music personal library organizer, analyzer, and smart-playlist manager powered by MCP with write-probe, plan freeze, and rollback safeguards.",
   "author": {
     "name": "baoozak",
@@ -24,7 +24,7 @@
       "interface": {
         "displayName": "QQ Music Organizer",
         "shortDescription": "Analyze, organize, and sync QQ Music playlists safely",
-        "longDescription": "Manage your personal QQ Music library safely through 38 MCP tools: log in on cloud VMs (verified on Grok Bot and ChatGPT Dots; local deployment supported for Meta Muse, macOS, Linux, and Windows) via in-chat pure-HTTP QQ/WeChat QR code or Cookie secrets, run read-only library health checks, preview and sync persistent rule-based smart playlists, enrich track metadata, and organize your Liked Songs using frozen SHA-256 plans, write-probe verification, 20-song read-back batches, and run-level rollback. Liked Songs (dirId 201) is strictly read-only.",
+        "longDescription": "Manage your personal QQ Music library safely through 37 MCP tools: log in on cloud VMs (verified on Grok Bot and ChatGPT Dots; local deployment supported for Meta Muse, macOS, Linux, and Windows) via in-chat pure-HTTP QQ/WeChat QR code or host Cookie environment variables, run read-only library health checks, preview and sync persistent rule-based smart playlists, enrich track metadata, and organize your Liked Songs using frozen SHA-256 plans, write-probe verification, 20-song read-back batches, and run-level rollback. Liked Songs (dirId 201) is strictly read-only.",
         "developerName": "baoozak",
         "category": "Productivity",
         "capabilities": [

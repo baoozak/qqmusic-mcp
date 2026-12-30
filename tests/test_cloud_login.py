@@ -174,16 +174,16 @@ async def test_env_cookie_and_cookie_file_and_logout(monkeypatch, tmp_path: Path
         st2 = await organizer.status()
         assert st2["authenticated"] is True
 
-        # Direct MCP login_with_cookie & logout never leak cookie
+        # Direct cache save & logout never leak cookie
         monkeypatch.delenv("QQMUSIC_COOKIE_FILE", raising=False)
-        login_res = await organizer.login_with_cookie("uin=o987654321; qm_keyst=direct-secret", persist=True)
-        assert login_res["authenticated"] is True
-        assert "direct-secret" not in json.dumps(login_res)
-        assert (tmp_path / "session.cache").exists()
+        saved_cache = tmp_path / "session.cache"
+        save_cookie(saved_cache, "uin=o987654321; qm_keyst=direct-secret")
+        assert (await organizer.status())["authenticated"] is True
+        assert saved_cache.exists()
 
         logout_res = await organizer.logout()
         assert logout_res["logged_out"] is True
-        assert not (tmp_path / "session.cache").exists()
+        assert not saved_cache.exists()
         assert (await organizer.status())["authenticated"] is False
     finally:
         await manager.close()
@@ -242,7 +242,8 @@ def test_cli_login_cookie_stdin_and_cookie_env_and_parsers(monkeypatch, capsys, 
     assert parser.parse_args(["login", "--cookie-stdin"]).cookie_stdin is True
     assert parser.parse_args(["login", "--cookie-env"]).cookie_env is True
     assert parser.parse_args(["setup", "--client", "grok", "--skip-login"]).skip_login is True
-    assert parser.parse_args(["install-browser", "--with-deps"]).with_deps is True
+    with pytest.raises(SystemExit):
+        parser.parse_args(["install-browser"])
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +315,7 @@ def test_launch_browser_forwards_proxy_and_disables_quic(monkeypatch) -> None:
     assert "--disable-quic" in captured[0]["args"]
 
 
-def test_goto_retries_with_ignore_https_errors_only_for_sandbox_custom_ca_proxy(monkeypatch) -> None:
+def test_goto_never_silently_disables_tls_unless_explicitly_opted_in(monkeypatch) -> None:
     from qqmusic_organizer import browser_auth
 
     seen_ignore: list[bool] = []
@@ -344,19 +345,20 @@ def test_goto_retries_with_ignore_https_errors_only_for_sandbox_custom_ca_proxy(
             seen_ignore.append(ignore)
             return FakeContext(ignore)
 
+    # Even with a proxy and custom CA env vars, TLS verification stays enabled unless explicitly opted in.
     monkeypatch.delenv("QQMUSIC_IGNORE_HTTPS_ERRORS", raising=False)
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/sandbox-proxy-ca.pem")
     proxy = {"server": "http://127.0.0.1:8080"}
-    ctx, _ = browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)
-    assert seen_ignore == [False, True]
-    assert ctx.ignore is True
-
-    # Without custom CA env var, raises actionable hint instead of silently disabling TLS verification
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
-    for key in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"):
-        monkeypatch.delenv(key, raising=False)
     with pytest.raises(RuntimeError, match="QQMUSIC_IGNORE_HTTPS_ERRORS=1"):
         browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)
+    assert seen_ignore == [False]
+
+    # Explicit opt-in enables ignore_https_errors for trusted HTTPS-inspecting proxies.
+    seen_ignore.clear()
+    monkeypatch.setenv("QQMUSIC_IGNORE_HTTPS_ERRORS", "1")
+    ctx, _ = browser_auth._goto_with_proxy_ca_fallback(FakeBrowser(), {"proxy": proxy}, proxy_settings=proxy)
+    assert seen_ignore == [True]
+    assert ctx.ignore is True
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +407,33 @@ async def test_qq_check_sig_rejects_untrusted_redirect(tmp_path: Path) -> None:
         ):
             with pytest.raises(RuntimeError, match="invalid check_sig redirect"):
                 await session._exchange_qq_sigx_for_cookie(target)
+
+
+@pytest.mark.anyio
+async def test_qq_check_sig_rejects_untrusted_location_jump(tmp_path: Path) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        if request.url.host == "ssl.ptlogin2.graph.qq.com":
+            return httpx.Response(302, headers={"Location": "https://evil.example/jump"})
+        raise AssertionError(f"Must not follow untrusted redirect to {request.url}")
+
+    async def no_login(cookie: str) -> dict:
+        raise AssertionError("An untrusted redirect must not log in")
+
+    session = HttpQRLoginSession(
+        method="qq",
+        timeout_seconds=30,
+        qr_path=tmp_path / "qr.png",
+        on_cookie=no_login,
+        transport=httpx.MockTransport(handler),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        session._client = client
+        with pytest.raises(RuntimeError, match="untrusted redirect location"):
+            await session._exchange_qq_sigx_for_cookie("https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok")
+    assert requested == ["https://ssl.ptlogin2.graph.qq.com/check_sig?sig=ok"]
 
 
 @pytest.mark.anyio

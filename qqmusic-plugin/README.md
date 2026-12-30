@@ -1,6 +1,6 @@
 # QQ Music Organizer — 跨平台 Agent 插件包（ChatGPT Dots / Grok Bot / Meta Muse）
 
-本目录是基于本仓库 [`qqmusic-mcp` v1.1.0](../README.md) 封装的**标准化跨平台 AI Agent 插件包**，遵循 **Agent Plugins 1.0.0**（[`plugin.json`](plugin.json) + [`mcp.json`](mcp.json)）并内置 OpenAI Codex/ChatGPT（[`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)）、xAI Grok（[`.grok-plugin/plugin.json`](.grok-plugin/plugin.json)）与 Claude/Muse Code（[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json)）兼容清单。
+本目录是基于本仓库 [`qqmusic-mcp` v1.2.0](../README.md) 封装的**标准化跨平台 AI Agent 插件包**，遵循 **Agent Plugins 1.0.0**（[`plugin.json`](plugin.json) + [`mcp.json`](mcp.json)）并内置 OpenAI Codex/ChatGPT（[`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)）、xAI Grok（[`.grok-plugin/plugin.json`](.grok-plugin/plugin.json)）与 Claude/Muse Code（[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json)）兼容清单。
 
 ## 平台实测支持矩阵
 
@@ -31,7 +31,7 @@
 2. 智能体会自动在云电脑内完成安装并把 QQ / 微信二维码图片发到聊天框（全程纯 HTTP `httpx`，**无需安装 Chromium**，自动走云电脑的 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 出网代理）。
 3. 你用手机 QQ 或微信扫一扫确认，智能体会通过 `qqmusic_login_qr_status` 自动换取并加密保存会话、实时热加载，**无需重启 MCP**。
 
-*(如云电脑网络无法直连腾讯扫码域名，也可在云电脑 Secrets/环境变量中填入 `QQMUSIC_COOKIE`，或私聊让智能体调用 `qqmusic_login_with_cookie` 加密保存。)*
+*(如云电脑网络无法直连腾讯扫码域名，也可在云电脑 Secrets/环境变量中填入 `QQMUSIC_COOKIE` / `QQMUSIC_COOKIE_FILE`，或在终端运行 `qqmusic-mcp login --cookie-stdin` 加密保存——切勿把明文 Cookie 发进对话记录。)*
 
 ---
 
@@ -116,7 +116,7 @@ qqmusic-plugin/
 │   └── logo.png                        # 512x512 方形底板 PNG Logo
 ├── skills/
 │   ├── qqmusic-cloud-login/            # 云电脑纯 HTTP 扫码（QQ/微信）与 Cookie 登录
-│   ├── qqmusic-library-organizer/      # "我喜欢" 全量 / 增量整理工作流 + 38 工具完整参考
+│   ├── qqmusic-library-organizer/      # "我喜欢" 全量 / 增量整理工作流 + 37 工具完整参考
 │   ├── qqmusic-library-audit/          # 只读音乐库体检（重复 / 同名不同版本 / 空歌单 / 未整理）
 │   ├── qqmusic-smart-playlists/        # 持久化规则歌单同步、合并、拆分与安全写入
 │   └── qqmusic-discovery-search/       # 搜索歌曲、单曲元数据、歌词与加入自建歌单
@@ -125,14 +125,14 @@ qqmusic-plugin/
 │   └── qqmusic-curator.md              # 音乐库策展子代理
 ├── configs/                            # 云端隧道与 Marketplace 模板
 └── scripts/
-    ├── validate_plugin.py              # 自动化校验脚本（Schema + 38 个 MCP 工具一致性校验）
+    ├── validate_plugin.py              # 自动化校验脚本（Schema + 37 个 MCP 工具一致性校验）
     └── package_plugin.py               # 打包脚本（支持 strict ChatGPT ZIP / 通用多端 ZIP / 远端 HTTPS 模式）
 ```
 
 ## 本地校验与打包
 
 ```bash
-# 1. 校验所有平台清单、Skill Frontmatter、图标资源以及 38 个 MCP 工具一致性
+# 1. 校验所有平台清单、Skill Frontmatter、图标资源以及 37 个 MCP 工具一致性
 python3 qqmusic-plugin/scripts/validate_plugin.py
 
 # 2. 打包为标准 ChatGPT / Agent Plugins 1.0.0 ZIP（stdio 或 --remote-url 远端模式）

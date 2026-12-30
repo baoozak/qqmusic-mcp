@@ -27,13 +27,11 @@ def build_mcp(organizer: Organizer) -> FastMCP:
     async def qqmusic_login_qr_start(
         method: Literal["qq", "wechat"] = "qq",
         timeout_seconds: int = 180,
-        proxy: str | None = None,
     ) -> list[TextContent | ImageContent]:
         """Start pure-HTTP QR-code login (QQ ptlogin2 or WeChat qrconnect via httpx, no Chromium needed) and return the scannable QR image."""
         payload, image_bytes = await organizer.start_qr_login(
             method=method,
             timeout_seconds=timeout_seconds,
-            proxy=proxy,
         )
         return [
             TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, indent=2)),
@@ -48,11 +46,6 @@ def build_mcp(organizer: Organizer) -> FastMCP:
     async def qqmusic_login_qr_status(login_id: str | None = None, wait_seconds: int = 20) -> dict[str, Any]:
         """Poll or wait up to 60 seconds for a headless QR login session to finish scanning and authenticate."""
         return await organizer.check_qr_login(login_id=login_id, wait_seconds=wait_seconds)
-
-    @mcp.tool(annotations=local_change)
-    async def qqmusic_login_with_cookie(cookie: str, persist: bool = True) -> dict[str, Any]:
-        """Authenticate using a QQ Music Cookie string, verify it, and optionally store it encrypted without logging it."""
-        return await organizer.login_with_cookie(cookie, persist=persist)
 
     @mcp.tool(annotations=local_change)
     async def qqmusic_logout() -> dict[str, Any]:

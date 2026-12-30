@@ -9,9 +9,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +23,11 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --extra dev
       - run: uv run pytest
+      - run: uv run python qqmusic-plugin/scripts/validate_plugin.py
       - run: uv build
       - run: uvx twine check dist/*
-      - name: Validate installer syntax
+      - name: Validate Windows installer syntax
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $tokens = $null
@@ -32,3 +36,7 @@ jobs:
             (Resolve-Path install.ps1), [ref]$tokens, [ref]$errors
           )
           if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Validate POSIX installer syntax
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash -n install.sh
