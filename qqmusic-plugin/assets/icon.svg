@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="QQ Music Organizer Icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#31C27C"/>
+      <stop offset="100%" stop-color="#1E9E63"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <!-- Playlist organizer bars -->
+  <rect x="13" y="18" width="18" height="4.5" rx="2.25" fill="#FFFFFF" opacity="0.95"/>
+  <rect x="13" y="27.5" width="14" height="4.5" rx="2.25" fill="#FFFFFF" opacity="0.85"/>
+  <rect x="13" y="37" width="11" height="4.5" rx="2.25" fill="#FFFFFF" opacity="0.75"/>
+  <!-- Musical note -->
+  <path d="M39 17.5 L51 15 L51 37.5 A6.5 5 0 1 1 46.5 32.8 L46.5 22 L43 22.8 L43 41.5 A6.5 5 0 1 1 38.5 36.8 L38.5 18.5 Z" fill="#FFFFFF"/>
+  <!-- Safety check badge -->
+  <circle cx="48" cy="48" r="9.5" fill="#0F4D31"/>
+  <path d="M43.8 48.2 L46.7 51.1 L52.5 45.1" fill="none" stroke="#8CF5BE" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -50,12 +50,12 @@ def test_login_reuses_valid_encrypted_session(monkeypatch, capsys) -> None:
 
 
 def test_cached_session_protocol_error_does_not_crash_startup(monkeypatch, tmp_path) -> None:
-    instances: list[object] = []
+    import asyncio
 
     class FakeClient:
         def __init__(self, cookie: str) -> None:
             self.cookie = cookie
-            instances.append(self)
+            self.uin = "123"
 
         async def list_created_playlists(self):
             raise ProtocolChangedError("created-playlist response changed")
@@ -64,20 +64,28 @@ def test_cached_session_protocol_error_does_not_crash_startup(monkeypatch, tmp_p
             pass
 
     class FakeStorage:
+        def __init__(self) -> None:
+            self.root = tmp_path
+
         def start_session(self) -> None:
             pass
 
     monkeypatch.setattr(cli, "default_data_dir", lambda: tmp_path)
-    monkeypatch.setattr(cli, "load_cookie", lambda _: "uin=o123; qm_keyst=test")
     monkeypatch.setattr(cli, "QQMusicClient", FakeClient)
     monkeypatch.setattr(cli, "Storage", FakeStorage)
     monkeypatch.setattr(cli, "delete_cookie", lambda _: pytest.fail("cached cookie should be kept"))
     monkeypatch.setattr(cli, "_capture_login_cookie", lambda _: pytest.fail("login should not be triggered"))
-    (tmp_path / "session.dpapi").write_bytes(b"cached")
+    cache_file = cli._session_cache_path()
+    cache_file.write_bytes(b"cached")
+    monkeypatch.setattr("qqmusic_organizer.auth_session.QQMusicClient", FakeClient)
+    monkeypatch.setattr("qqmusic_organizer.auth_session.load_cookie", lambda _: "uin=o123; qm_keyst=test")
 
-    organizer, client = cli._create_organizer(Namespace(manual_cookie=False, login_timeout=600))
-    assert client is instances[-1]
-    assert organizer.client is client
+    organizer, session_manager = cli._create_organizer(Namespace(manual_cookie=False, login_timeout=600))
+    assert organizer.session_manager is session_manager
+    assert cache_file.exists()
+    with pytest.raises(ProtocolChangedError):
+        asyncio.run(organizer.status())
+    assert cache_file.exists()
 
 
 def test_login_validates_before_saving(monkeypatch, capsys) -> None:

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="QQ Music Organizer Logo">
+  <defs>
+    <linearGradient id="plate" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#35CC83"/>
+      <stop offset="55%" stop-color="#28B572"/>
+      <stop offset="100%" stop-color="#178753"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+  <!-- Solid square background plate with rounded corners for marketplaces -->
+  <rect width="512" height="512" rx="96" fill="url(#plate)"/>
+  <rect x="44" y="44" width="424" height="424" rx="72" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="4"/>
+  <!-- Organized playlist lines -->
+  <rect x="96" y="144" width="144" height="32" rx="16" fill="#FFFFFF" opacity="0.96"/>
+  <rect x="96" y="212" width="116" height="32" rx="16" fill="#FFFFFF" opacity="0.88"/>
+  <rect x="96" y="280" width="92" height="32" rx="16" fill="#FFFFFF" opacity="0.80"/>
+  <!-- Musical note glyph -->
+  <path d="M304 134 L404 114 L404 294 C404 320 378 340 348 340 C318 340 296 320 296 296 C296 272 318 252 348 252 C356 252 364 254 370 257 L370 174 L338 180 L338 328 C338 354 312 374 282 374 C252 374 230 354 230 330 C230 306 252 286 282 286 C290 286 298 288 304 291 Z" fill="#FFFFFF"/>
+  <!-- Verified safety shield badge -->
+  <circle cx="384" cy="384" r="68" fill="#0E4A2E" stroke="#8CF5BE" stroke-width="8"/>
+  <path d="M352 385 L374 407 L418 361" fill="none" stroke="#8CF5BE" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

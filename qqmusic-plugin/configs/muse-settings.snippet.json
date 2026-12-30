@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "qqmusic-mcp": {
+      "type": "stdio",
+      "command": "qqmusic-mcp",
+      "args": [
+        "stdio"
+      ]
+    }
+  }
+}

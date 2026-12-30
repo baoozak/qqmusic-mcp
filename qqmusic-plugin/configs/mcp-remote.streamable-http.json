@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "qqmusic-mcp": {
+      "type": "streamable-http",
+      "url": "https://YOUR-TUNNEL-DOMAIN.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_AT_LEAST_32_CHAR_QQMUSIC_ORGANIZER_TOKEN"
+      }
+    }
+  }
+}

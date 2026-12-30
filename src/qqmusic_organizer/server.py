@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
+import base64
+import json
+from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import ImageContent, TextContent, ToolAnnotations
 
 from .models import Assignment, SmartPlaylistBucket, SmartPlaylistRule, SongRecord, TaxonomyItem
 from .organizer import Organizer
@@ -20,6 +22,42 @@ def build_mcp(organizer: Organizer) -> FastMCP:
     async def qqmusic_status() -> dict[str, Any]:
         """Check the local QQ Music session and available organizer capabilities."""
         return await organizer.status()
+
+    @mcp.tool(annotations=local_change, structured_output=False)
+    async def qqmusic_login_qr_start(
+        method: Literal["qq", "wechat"] = "qq",
+        timeout_seconds: int = 180,
+        proxy: str | None = None,
+    ) -> list[TextContent | ImageContent]:
+        """Start pure-HTTP QR-code login (QQ ptlogin2 or WeChat qrconnect via httpx, no Chromium needed) and return the scannable QR image."""
+        payload, image_bytes = await organizer.start_qr_login(
+            method=method,
+            timeout_seconds=timeout_seconds,
+            proxy=proxy,
+        )
+        return [
+            TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, indent=2)),
+            ImageContent(
+                type="image",
+                data=base64.b64encode(image_bytes).decode("ascii"),
+                mimeType=str(payload.get("qr_mime_type") or "image/png"),
+            ),
+        ]
+
+    @mcp.tool(annotations=read_only)
+    async def qqmusic_login_qr_status(login_id: str | None = None, wait_seconds: int = 20) -> dict[str, Any]:
+        """Poll or wait up to 60 seconds for a headless QR login session to finish scanning and authenticate."""
+        return await organizer.check_qr_login(login_id=login_id, wait_seconds=wait_seconds)
+
+    @mcp.tool(annotations=local_change)
+    async def qqmusic_login_with_cookie(cookie: str, persist: bool = True) -> dict[str, Any]:
+        """Authenticate using a QQ Music Cookie string, verify it, and optionally store it encrypted without logging it."""
+        return await organizer.login_with_cookie(cookie, persist=persist)
+
+    @mcp.tool(annotations=local_change)
+    async def qqmusic_logout() -> dict[str, Any]:
+        """Clear the active QQ Music session, cancel pending QR logins, and remove the encrypted session cache."""
+        return await organizer.logout()
 
     @mcp.tool(annotations=local_change)
     async def qqmusic_export_liked() -> dict[str, Any]:

@@ -9,17 +9,18 @@ requires-python = ">=3.11"
 keywords = ["mcp", "qq-music", "music", "playlist", "ai"]
 classifiers = [
   "Development Status :: 4 - Beta",
-  "Environment :: Win32 (MS Windows)",
   "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows :: Windows 10",
   "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Topic :: Multimedia :: Sound/Audio",
 ]
 dependencies = [
-  "httpx>=0.28,<1",
+  "httpx[socks]>=0.28,<1",
   "mcp>=1.12,<2",
   "playwright>=1.58,<2",
   "pydantic>=2.10,<3",
